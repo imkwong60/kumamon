@@ -17,6 +17,19 @@
     <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png">
 
     <link rel="stylesheet" href="./styles.css">
+    <style id="native-feel">
+        /* 防止 iOS/Android 整頁橡皮筋回彈與下拉刷新 */
+        html, body { overscroll-behavior: none; }
+        /* 內層「垂直」捲動容器：只接管上下滑動，且捲到底不會帶動整頁（橫向捲動的容器不套用） */
+        .overflow-y-auto:not(.overflow-x-auto), .overflow-auto:not(.overflow-x-auto) {
+            touch-action: pan-y;
+            overscroll-behavior-y: contain;
+        }
+        /* iOS 只要輸入框字級 < 16px，點擊時就會自動放大頁面；僅在 iOS WebKit 套用，桌面與 Android 維持原字級 */
+        @supports (-webkit-touch-callout: none) {
+            input, select, textarea { font-size: 16px !important; }
+        }
+    </style>
 
     <script src="./vendor/react-18.3.1.production.min.js"></script>
     <script src="./vendor/react-dom-18.3.1.production.min.js"></script>
@@ -32,7 +45,133 @@
         // __EMBEDDED_DATA_END__
     </script>
 
-    <script id="app-bundle">
+    <!-- 儲存層：idb-keyval 相容 API + 同步記憶體快取（IndexedDB 為持久層） -->
+    <script id="kv-storage">
+(function () {
+  // ---- idb-keyval 相容實作（API 與官方 idb-keyval 一致；若頁面已載入官方版則直接使用）----
+  if (!window.idbKeyval) {
+    var promisify = function (req) {
+      return new Promise(function (res, rej) {
+        req.oncomplete = req.onsuccess = function () { res(req.result); };
+        req.onabort = req.onerror = function () { rej(req.error); };
+      });
+    };
+    var createStore = function (dbName, storeName) {
+      var request = indexedDB.open(dbName);
+      request.onupgradeneeded = function () { request.result.createObjectStore(storeName); };
+      var dbp = promisify(request);
+      return function (mode, cb) {
+        return dbp.then(function (db) { return cb(db.transaction(storeName, mode).objectStore(storeName)); });
+      };
+    };
+    window.idbKeyval = {
+      createStore: createStore,
+      get: function (k, s) { return s('readonly', function (st) { return promisify(st.get(k)); }); },
+      set: function (k, v, s) { return s('readwrite', function (st) { st.put(v, k); return promisify(st.transaction); }); },
+      setMany: function (entries, s) { return s('readwrite', function (st) { entries.forEach(function (e) { st.put(e[1], e[0]); }); return promisify(st.transaction); }); },
+      getMany: function (keys, s) { return s('readonly', function (st) { return Promise.all(keys.map(function (k) { return promisify(st.get(k)); })); }); },
+      del: function (k, s) { return s('readwrite', function (st) { st.delete(k); return promisify(st.transaction); }); },
+      entries: function (s) {
+        return s('readonly', function (st) {
+          if (st.getAll && st.getAllKeys) {
+            return Promise.all([promisify(st.getAllKeys()), promisify(st.getAll())]).then(function (r) {
+              return r[0].map(function (k, i) { return [k, r[1][i]]; });
+            });
+          }
+          return new Promise(function (res, rej) {
+            var items = [];
+            var cur = st.openCursor();
+            cur.onsuccess = function () {
+              if (!cur.result) return res(items);
+              items.push([cur.result.key, cur.result.value]);
+              cur.result.continue();
+            };
+            cur.onerror = function () { rej(cur.error); };
+          });
+        });
+      }
+    };
+  }
+
+  // ---- KStore：與 localStorage 同名的「同步」介面，寫入同時落地到 IndexedDB ----
+  var idb = window.idbKeyval;
+  var PREFIX = 'expense-tracker-';
+  var FLAG = '__migrated_from_localstorage_v1';
+  var cache = new Map();
+  var store = null;
+  var mode = 'ls'; // 'idb' | 'ls'（IndexedDB 不可用時退回 localStorage）
+
+  function reportError(key, err) {
+    console.error('[KStore] 寫入 IndexedDB 失敗', key, err);
+    try {
+      window.dispatchEvent(new CustomEvent('kumamon-storage-error', { detail: { message: '本機儲存失敗，請匯出備份', key: key } }));
+    } catch (_) {}
+  }
+
+  async function migrateFromLocalStorage() {
+    var keys = [];
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf(PREFIX) === 0) keys.push(k);
+      }
+    } catch (_) {}
+    // IndexedDB 已有的 key 以 IndexedDB 為準，只補沒有的
+    var toCopy = keys.filter(function (k) { return !cache.has(k); });
+    if (toCopy.length) {
+      var vals = toCopy.map(function (k) { return localStorage.getItem(k); });
+      await idb.setMany(toCopy.map(function (k, i) { return [k, vals[i]]; }), store);
+      var back = await idb.getMany(toCopy, store);
+      for (var j = 0; j < toCopy.length; j++) {
+        if (back[j] !== vals[j]) throw new Error('migration verify failed: ' + toCopy[j]);
+      }
+      toCopy.forEach(function (k, j) { cache.set(k, vals[j]); });
+    }
+    await idb.set(FLAG, '1', store);
+    cache.set(FLAG, '1');
+    // 驗證通過後才清掉舊的 localStorage（釋放 5MB 配額）
+    keys.forEach(function (k) { try { localStorage.removeItem(k); } catch (_) {} });
+    if (keys.length) console.info('[KStore] 已把 ' + keys.length + ' 個 key 從 localStorage 遷移到 IndexedDB');
+  }
+
+  window.KStore = {
+    getMode: function () { return mode; },
+    getItem: function (k) {
+      if (mode === 'ls') return localStorage.getItem(k);
+      return cache.has(k) ? cache.get(k) : null;
+    },
+    setItem: function (k, v) {
+      v = String(v);
+      if (mode === 'ls') { localStorage.setItem(k, v); return; }
+      cache.set(k, v);
+      idb.set(k, v, store).catch(function (e) { reportError(k, e); });
+    },
+    removeItem: function (k) {
+      if (mode === 'ls') { localStorage.removeItem(k); return; }
+      cache.delete(k);
+      idb.del(k, store).catch(function (e) { reportError(k, e); });
+    },
+    ready: null
+  };
+
+  window.KStore.ready = (async function () {
+    try {
+      store = idb.createStore('kumamon-db', 'keyval');
+      var entries = await idb.entries(store);
+      entries.forEach(function (e) { cache.set(e[0], e[1]); });
+      if (!cache.has(FLAG)) await migrateFromLocalStorage();
+      mode = 'idb';
+      // 要求瀏覽器把此來源標記為「持久」，降低被系統自動清理的機率
+      try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {}); } catch (_) {}
+    } catch (e) {
+      console.warn('[KStore] IndexedDB 不可用，退回 localStorage', e);
+      mode = 'ls';
+    }
+  })();
+})();
+    </script>
+
+    <script id="app-bundle" type="text/plain">
 function _extends() { return _extends = Object.assign ? Object.assign.bind() : function (n) { for (var e = 1; e < arguments.length; e++) { var t = arguments[e]; for (var r in t) ({}).hasOwnProperty.call(t, r) && (n[r] = t[r]); } return n; }, _extends.apply(null, arguments); }
 const {
   useState,
@@ -209,7 +348,7 @@ function localStorageHasAnyRecords() {
   const keys = ['expense-tracker-data-v5', 'expense-tracker-dining-v1', 'expense-tracker-travel-v1', 'expense-tracker-buysell-v1'];
   for (const k of keys) {
     try {
-      const raw = localStorage.getItem(k);
+      const raw = KStore.getItem(k);
       if (!raw) continue;
       const arr = JSON.parse(raw);
       if (Array.isArray(arr) && arr.length > 0) return true;
@@ -220,16 +359,16 @@ function localStorageHasAnyRecords() {
 function applyEmbeddedToLocalStorage(d) {
   if (!d || typeof d !== 'object') return;
   if (Array.isArray(d.transactions)) {
-    localStorage.setItem('expense-tracker-data-v5', JSON.stringify(d.transactions));
+    KStore.setItem('expense-tracker-data-v5', JSON.stringify(d.transactions));
   }
   if (Array.isArray(d.diningRecords)) {
-    localStorage.setItem('expense-tracker-dining-v1', JSON.stringify(d.diningRecords));
+    KStore.setItem('expense-tracker-dining-v1', JSON.stringify(d.diningRecords));
   }
   if (Array.isArray(d.travelRecords)) {
-    localStorage.setItem('expense-tracker-travel-v1', JSON.stringify(d.travelRecords));
+    KStore.setItem('expense-tracker-travel-v1', JSON.stringify(d.travelRecords));
   }
   if (Array.isArray(d.buySellItems)) {
-    localStorage.setItem('expense-tracker-buysell-v1', JSON.stringify(d.buySellItems));
+    KStore.setItem('expense-tracker-buysell-v1', JSON.stringify(d.buySellItems));
   }
   if (d.settings && typeof d.settings === 'object') {
     const merged = {
@@ -249,13 +388,13 @@ function applyEmbeddedToLocalStorage(d) {
         HKD: 1
       };
     }
-    localStorage.setItem('expense-tracker-settings-v3', JSON.stringify(merged));
+    KStore.setItem('expense-tracker-settings-v3', JSON.stringify(merged));
   }
   if (Array.isArray(d.categories)) {
-    localStorage.setItem('expense-tracker-categories', JSON.stringify(d.categories));
+    KStore.setItem('expense-tracker-categories', JSON.stringify(d.categories));
   }
   if (d.theme) {
-    localStorage.setItem('expense-tracker-theme', JSON.stringify(d.theme));
+    KStore.setItem('expense-tracker-theme', JSON.stringify(d.theme));
   }
 }
 (function seedFromEmbedded() {
@@ -282,10 +421,10 @@ function applyEmbeddedToLocalStorage(d) {
 function useLocalStorage(key, initialValue, onChange) {
   const [storedValue, setStoredValue] = useState(() => {
     try {
-      const item = window.localStorage.getItem(key);
+      const item = KStore.getItem(key);
       return item ? JSON.parse(item) : initialValue;
     } catch (error) {
-      console.error("讀取 localStorage 錯誤", error);
+      console.error("讀取本機儲存錯誤", error);
       return initialValue;
     }
   });
@@ -301,9 +440,9 @@ function useLocalStorage(key, initialValue, onChange) {
     const toWrite = valueOverride === undefined ? pendingRef.current : valueOverride;
     pendingRef.current = null;
     try {
-      window.localStorage.setItem(key, JSON.stringify(toWrite));
+      KStore.setItem(key, JSON.stringify(toWrite));
     } catch (error) {
-      console.error("寫入 localStorage 錯誤", error);
+      console.error("寫入本機儲存錯誤", error);
       try {
         window.dispatchEvent(new CustomEvent('kumamon-storage-error', {
           detail: {
@@ -348,14 +487,14 @@ function useLocalStorage(key, initialValue, onChange) {
 const LOCAL_MODIFIED_KEY = 'expense-tracker-last-modified';
 function getLocalModified() {
   try {
-    return localStorage.getItem(LOCAL_MODIFIED_KEY) || null;
+    return KStore.getItem(LOCAL_MODIFIED_KEY) || null;
   } catch {
     return null;
   }
 }
 function setLocalModified(iso) {
   try {
-    localStorage.setItem(LOCAL_MODIFIED_KEY, iso || new Date().toISOString());
+    KStore.setItem(LOCAL_MODIFIED_KEY, iso || new Date().toISOString());
   } catch {}
 }
 function touchLocalModified() {
@@ -366,7 +505,7 @@ function touchLocalModified() {
 function readLocalDataSnapshot() {
   const get = (k, def) => {
     try {
-      const raw = localStorage.getItem(k);
+      const raw = KStore.getItem(k);
       return raw ? JSON.parse(raw) : def;
     } catch {
       return def;
@@ -3087,6 +3226,11 @@ const CategoryPieChart = ({
     className: "text-[10px] text-zinc-400 mt-2 leading-relaxed"
   }, "\u9EDE\u9078 tag \u7D0D\u5165\uFF0F\u6392\u9664\uFF1B\u672A\u9078\u7684\u985E\u5225\u4E0D\u8A08\u5165\u5713\u9905\u8207\u5408\u8A08\u3002")))));
 };
+function haptic(pattern) {
+  try {
+    if (navigator.vibrate) navigator.vibrate(pattern || [10]);
+  } catch (e) {}
+}
 const App = () => {
   const applyingCloudRef = useRef(null);
   const cloudSetterWriteRef = useRef(false);
@@ -3123,6 +3267,14 @@ const App = () => {
     buysell: buySellItems
   };
   const [mainTab, setMainTab] = useState('general');
+  const mainTabHapticSkip = useRef(true);
+  useEffect(() => {
+    if (mainTabHapticSkip.current) {
+      mainTabHapticSkip.current = false;
+      return;
+    }
+    haptic([10]);
+  }, [mainTab]);
   const MAIN_TABS = ['general', 'dining', 'travel', 'buysell'];
   const swipeStart = useRef(null);
   const onSwipeStart = e => {
@@ -3235,25 +3387,25 @@ const App = () => {
     setLocalModified(ts);
     try {
       if (Array.isArray(cloudData.transactions)) {
-        localStorage.setItem('expense-tracker-data-v5', JSON.stringify(cloudData.transactions));
+        KStore.setItem('expense-tracker-data-v5', JSON.stringify(cloudData.transactions));
       }
       if (Array.isArray(cloudData.diningRecords)) {
-        localStorage.setItem('expense-tracker-dining-v1', JSON.stringify(cloudData.diningRecords));
+        KStore.setItem('expense-tracker-dining-v1', JSON.stringify(cloudData.diningRecords));
       }
       if (Array.isArray(cloudData.travelRecords)) {
-        localStorage.setItem('expense-tracker-travel-v1', JSON.stringify(cloudData.travelRecords));
+        KStore.setItem('expense-tracker-travel-v1', JSON.stringify(cloudData.travelRecords));
       }
       if (Array.isArray(cloudData.buySellItems)) {
-        localStorage.setItem('expense-tracker-buysell-v1', JSON.stringify(cloudData.buySellItems));
+        KStore.setItem('expense-tracker-buysell-v1', JSON.stringify(cloudData.buySellItems));
       }
       if (nextSettings) {
-        localStorage.setItem('expense-tracker-settings-v3', JSON.stringify(nextSettings));
+        KStore.setItem('expense-tracker-settings-v3', JSON.stringify(nextSettings));
       }
       if (Array.isArray(cloudData.categories)) {
-        localStorage.setItem('expense-tracker-categories', JSON.stringify(cloudData.categories));
+        KStore.setItem('expense-tracker-categories', JSON.stringify(cloudData.categories));
       }
       if (cloudData.theme) {
-        localStorage.setItem('expense-tracker-theme', JSON.stringify(cloudData.theme));
+        KStore.setItem('expense-tracker-theme', JSON.stringify(cloudData.theme));
       }
     } catch (e) {
       console.warn('applyCloudPayload sync flush failed', e);
@@ -3646,10 +3798,10 @@ const App = () => {
   useEffect(() => {
     try {
       let oldRates = null;
-      const raw = localStorage.getItem('expense-tracker-buysell-rates-v1');
+      const raw = KStore.getItem('expense-tracker-buysell-rates-v1');
       if (raw) {
         oldRates = JSON.parse(raw);
-        localStorage.removeItem('expense-tracker-buysell-rates-v1');
+        KStore.removeItem('expense-tracker-buysell-rates-v1');
       }
       setSettings(prev => {
         const merged = {
@@ -3668,10 +3820,13 @@ const App = () => {
     } catch (e) {}
   }, []);
   const toggleTheme = () => setTheme(prev => prev === 'dark' ? 'light' : 'dark');
-  const showToast = (message, type = 'success') => setToast({
-    message,
-    type
-  });
+  const showToast = (message, type = 'success') => {
+    if (type === 'success' && !/^(已從雲端更新|雲端有更新)/.test(message)) haptic([10]);
+    setToast({
+      message,
+      type
+    });
+  };
   const cleanupRecordPhotos = async (recordType, recordId, replacementRecord = null) => {
     const groups = photoRecordsRef.current;
     const priorRecord = (groups[recordType] || []).find(record => record.id === recordId);
@@ -5292,6 +5447,14 @@ const App = () => {
 };
 const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(React.createElement(App, null));
+    </script>
+    <script>
+        // 等 IndexedDB 載入完成（含一次性遷移）後才執行 app，確保啟動時同步讀取到資料
+        KStore.ready.then(function () {
+            var s = document.createElement('script');
+            s.textContent = document.getElementById('app-bundle').textContent;
+            document.body.appendChild(s);
+        });
     </script>
     <script>
         if ('serviceWorker' in navigator) {
