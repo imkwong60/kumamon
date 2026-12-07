@@ -1564,24 +1564,63 @@ function receiptNameMatch(rawName, dictionary) {
   });
   return bestScore >= 0.72 ? bestMatch : name;
 }
+const RECEIPT_STRONG_TOTAL = /(應收|應付|總計|總額|總數|實收|grand\s*total|total\s*due|amount\s*due|balance\s*due|payable|\btotal\b)/i;
+const RECEIPT_WEAK_TOTAL = /(合計|\bnet\b|\bamount\b)/i;
+const RECEIPT_SUBTOTAL = /(小計|sub\s*-?\s*total)/i;
+const RECEIPT_ADJUSTMENT = /(服務費|加一|加壹|\bservice\b|折扣|折回|折讓|優惠|減免|discount|coupon|promo|\btax\b|稅|rounding|四捨五入|湊整|\btips?\b|gratuity)/i;
+const RECEIPT_META = /(台號|檯號|枱號|桌號|機號|單號|單據|發票|訂單|人數|人均|印單|打印|列印|日期|時間|電話|地址|收銀|現金|找續|找贖|八達通|信用卡|歡迎|謝謝|多謝|惠顧|服務員|員工|職員|侍應|座位|客人|堂食|外賣|憑此|\b(tel|phone|server|customer|thank|thanks|cash|change|tender|visa|mastercard|card|paid|invoice|receipt|guests?|cashier)\b|pay\s*with|\border\s*(#|no\.?|type|:|\d)|\bcheck\s*[:#]?\s*\d|\btable\b\s*[:#]?\s*\d|\b(date|time)\s*:|\bdine\s*in\b|take\s*-?\s*(out|away))/i;
+const RECEIPT_DATETIME = /(\d{4}[\/.\-]\d{1,2}[\/.\-]\d{1,2}|\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}|\d{1,2}:\d{2})/;
+const RECEIPT_ADDRESS = /(\d+\s*[號号]\s*[舖鋪樓座室]|\d+\s*[樓楼]|[街道路里徑]\s*\d|\d+\s*\/F\b|\b(rd|road|ave|avenue|street|blvd)\b\.?)/i;
+const RECEIPT_US_STATE_ZIP = /\b[A-Z]{2}\s\d{5}\b/;
+const RECEIPT_KEY_VALUE = /^\s*[^\d\s$][^:：]{0,14}[:：]/;
+const RECEIPT_HEADER_NAME = /(食品|項目|品名|名稱|菜式|description|item)/i;
+const RECEIPT_HEADER_QTY = /(數量|數目|qty|quantity|金額|銀碼|price|amount|hkd)/i;
+function isReceiptHeaderRow(text) {
+  return !/\d/.test(text) && RECEIPT_HEADER_NAME.test(text) && RECEIPT_HEADER_QTY.test(text);
+}
+function isReceiptNonItemRow(text) {
+  return RECEIPT_META.test(text) || RECEIPT_DATETIME.test(text) || RECEIPT_ADDRESS.test(text) || RECEIPT_US_STATE_ZIP.test(text) || RECEIPT_KEY_VALUE.test(text);
+}
+// 一行菜式 -> {name, price(單價), quantity}；收據上的金額是「該行總額」，所以單價 = 行總額 / 數量
 function parseReceiptItemRow(rowText) {
-  const text = String(rowText || '').replace(/^\s*\d{3,5}(?=\s|$)/, ' ');
-  const numberPattern = /(^|[^A-Za-z0-9])([\d,]+(?:\.\d{1,2})?)(?:\s*[xX×](?=\s|$))?(?![A-Za-z0-9])/g;
-  const values = [];
-  let match;
-  while ((match = numberPattern.exec(text)) !== null) {
-    const value = Number(match[2].replace(/,/g, ''));
-    if (Number.isFinite(value) && value > 0) values.push(value);
+  const text = String(rowText || '').replace(/＄/g, '$').replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+  // 備註行 (- R1 …)、負數金額 (折扣 / 按金) 不當作菜式
+  if (/^[-–—•*]\s*[^\d\s$]/.test(text)) return null;
+  if (/(^|\s)[-–—]\s*\$?\s*\d[\d,]*(?:\.\d{1,2})?\s*$/.test(text)) return null;
+  // 金額欄只有「-」＝免費 / 包含在套餐內
+  if (/\s[-–—]\s*$/.test(text)) return null;
+  // 行尾的數字 = 該行總額
+  const totalMatch = text.match(/(^|[^A-Za-z0-9.,])(\d[\d,]*(?:\.\d{1,2})?)(?:\s*[A-Za-z*])?\s*$/);
+  if (!totalMatch) return null;
+  const lineTotal = Number(totalMatch[2].replace(/,/g, ''));
+  if (!Number.isFinite(lineTotal) || lineTotal <= 0) return null;
+  let rest = text.slice(0, totalMatch.index + totalMatch[1].length).replace(/\s*\$\s*$/, '').replace(/\s+HKD?\s*$/i, '').trim();
+  let quantity = 1;
+  // 數量：行首「1 …」或行尾「… 2」/「x2」
+  const lead = rest.match(/^(\d{1,2})\s*[xX×]?\s+(?=\S)/);
+  if (lead && Number(lead[1]) > 0) {
+    quantity = Number(lead[1]);
+    rest = rest.slice(lead[0].length);
+  } else {
+    const trail = rest.match(/\s(?:[xX×]\s*)?(\d{1,2})\s*[xX×]?$/);
+    if (trail && Number(trail[1]) > 0) {
+      quantity = Number(trail[1]);
+      rest = rest.slice(0, trail.index);
+    }
   }
-  if (!values.length) return null;
-  const price = Math.max(...values);
-  const quantityCandidates = values.length === 2 ? values.filter(value => value !== price && Number.isInteger(value) && value <= 99) : [];
-  const quantity = quantityCandidates.length ? Math.min(...quantityCandidates) : 1;
-  const name = text.replace(numberPattern, '$1 ').replace(/[$＄]/g, ' ').replace(/\bHK\b/gi, ' ').replace(/^\[[^\]]+\]\s*/, '').replace(/^\s*[xX×]\s*/, '').replace(/\s+/g, ' ').trim();
-  if (name.length < 2) return null;
+  // 菜式編號 (8008 / 986) 與菜單序號 (6.)
+  rest = rest.replace(/^\d{3,5}\s+/, '').replace(/^\d{1,3}[.)、．]\s*/, '');
+  // 名稱內的單價提示 (晚茶$13)
+  const hint = rest.match(/\$\s*(\d[\d,]*(?:\.\d+)?)/);
+  const hintValue = hint ? Number(hint[1].replace(/,/g, '')) : NaN;
+  let unit = lineTotal / quantity;
+  if (quantity > 1 && Number.isFinite(hintValue) && Math.abs(hintValue - lineTotal) < 0.01) unit = lineTotal;
+  const name = rest.replace(/\$\s*\d[\d,]*(?:\.\d+)?/g, ' ').replace(/\$/g, ' ').replace(/\bHKD?\b/gi, ' ').replace(/\[[^\]]*\]/g, ' ').replace(/^[晚午早夜]?\s*[>＞]\s*/, '').replace(/^[（(]\s*[例中大細小]\s*[）)]\s*/, '').replace(/^[\s.\-–—:：、,]+|[\s.\-–—:：、,]+$/g, '').replace(/\s+/g, ' ').trim();
+  if (name.length < 2 || !/[A-Za-z\u3400-\u9fff]/.test(name)) return null;
   return {
     name,
-    price: String(price),
+    price: String(Math.round(unit * 100) / 100),
     quantity
   };
 }
@@ -1667,41 +1706,75 @@ function parseReceiptOcrResponse(payload) {
     row.lines.push(line);
     row.y = row.lines.reduce((sum, item) => sum + (item.bbox ? (item.bbox.y0 + item.bbox.y1) / 2 : item.index * 40), 0) / row.lines.length;
   });
-  const totalPattern = /(應收|應付|總額|總計|合計|total|net|amount|payable)/i;
-  const adjustmentPattern = /(服務費|加一|service|折扣|優惠|減免|discount|coupon|promo)/i;
-  const skipPattern = /(台號|檯號|機號|人數|印單|日期|時間|電話|tel|收銀|現金|找續|八達通|信用卡|歡迎光臨|謝謝惠顧|小計|subtotal)/i;
   const pricePattern = /-?[\d,]+(?:\.\d{1,2})?/g;
+  const hasHeader = rows.some(row => isReceiptHeaderRow(row.lines.map(line => line.text).join(' ')));
+  let inItems = !hasHeader;
+  let afterItems = false;
   let restaurant = '';
-  let total = '';
-  const dishes = [];
+  let strongTotal = '';
+  let weakTotal = '';
+  const rawDishes = [];
   rows.forEach((row, rowIndex) => {
     const rowText = row.lines.map(line => line.text).join(' ').trim();
     if (!rowText) return;
-    if (/(小計|subtotal)/i.test(rowText) && !/(應收|應付|總額|總計|合計)/i.test(rowText)) return;
+    if (isReceiptHeaderRow(rowText)) {
+      inItems = true;
+      return;
+    }
     const prices = rowText.match(pricePattern) || [];
     const lastPrice = prices.length ? Number(prices[prices.length - 1].replace(/,/g, '')) : NaN;
-    if (totalPattern.test(rowText) && Number.isFinite(lastPrice) && lastPrice > 0) {
-      total = String(lastPrice);
+    // 小計 / 總計 / 服務費 / 稅 之後的行（找續、付款方式、日期、人均…）都不是菜式
+    if (RECEIPT_SUBTOTAL.test(rowText)) {
+      if (rawDishes.length) afterItems = true;
       return;
     }
-    if (adjustmentPattern.test(rowText) || skipPattern.test(rowText)) return;
-    const parsedItem = parseReceiptItemRow(rowText);
-    if (parsedItem && dishes.length < 10) {
-      dishes.push({
-        ...parsedItem,
-        name: receiptNameMatch(parsedItem.name, RECEIPT_FOODS)
-      });
+    if (RECEIPT_STRONG_TOTAL.test(rowText) && Number.isFinite(lastPrice) && lastPrice > 0) {
+      strongTotal = String(lastPrice);
+      if (rawDishes.length) afterItems = true;
       return;
     }
-    if (!restaurant && rowIndex < 5 && !prices.length && rowText.length >= 2 && rowText.length <= 40) {
+    if (RECEIPT_WEAK_TOTAL.test(rowText) && Number.isFinite(lastPrice) && lastPrice > 0) {
+      weakTotal = String(lastPrice);
+      if (rawDishes.length) afterItems = true;
+      return;
+    }
+    if (RECEIPT_ADJUSTMENT.test(rowText)) {
+      if (rawDishes.length) afterItems = true;
+      return;
+    }
+    if (afterItems || isReceiptNonItemRow(rowText)) return;
+    const parsedItem = inItems ? parseReceiptItemRow(rowText) : null;
+    if (parsedItem) {
+      rawDishes.push(parsedItem);
+      return;
+    }
+    // 長菜名被收據換行：沒有數字的短行接回上一道菜
+    if (inItems && rawDishes.length && !/\d/.test(rowText) && rowText.length <= 10) {
+      const previous = rawDishes[rawDishes.length - 1];
+      const needSpace = /[A-Za-z0-9)]$/.test(previous.name) && /^[A-Za-z0-9(]/.test(rowText);
+      previous.name = previous.name + (needSpace ? ' ' : '') + rowText;
+      return;
+    }
+    if (!restaurant && !rawDishes.length && rowIndex < 6 && !prices.length && rowText.length >= 2 && rowText.length <= 40) {
       const cleaned = rowText.replace(/[\d\-/:]+/g, '').trim();
-      if (cleaned.length >= 2) restaurant = receiptNameMatch(cleaned, RECEIPT_RESTAURANTS);
+      if (cleaned.length >= 2 && /[\u3400-\u9fff]|[A-Za-z]{3}/.test(cleaned)) restaurant = receiptNameMatch(cleaned, RECEIPT_RESTAURANTS);
     }
+  });
+  // 名稱校正 + 相同名稱同單價合併成數量
+  const dishes = [];
+  rawDishes.forEach(item => {
+    const name = receiptNameMatch(item.name, RECEIPT_FOODS);
+    const existing = dishes.find(dish => dish.name === name && dish.price === item.price);
+    if (existing) existing.quantity += item.quantity;
+    else dishes.push({
+      ...item,
+      name
+    });
   });
   return {
     restaurant,
-    dishes,
-    total
+    dishes: dishes.slice(0, 10),
+    total: strongTotal || weakTotal
   };
 }
 const DiningForm = ({
@@ -1874,6 +1947,7 @@ const DiningForm = ({
       if (result && result.success === false) {
         throw new Error(result.error || result.message || 'OCR API 回報辨識失敗。');
       }
+      console.debug('[receipt-ocr] raw response', result);
       const parsed = parseReceiptOcrResponse(result);
       if (parsed.restaurant) {
         setForm(prev => ({
