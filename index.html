@@ -348,7 +348,7 @@ function localStorageHasAnyRecords() {
   const keys = ['expense-tracker-data-v5', 'expense-tracker-dining-v1', 'expense-tracker-travel-v1', 'expense-tracker-buysell-v1'];
   for (const k of keys) {
     try {
-      const raw = KStore.getItem(k);
+      const raw = localStorage.getItem(k);
       if (!raw) continue;
       const arr = JSON.parse(raw);
       if (Array.isArray(arr) && arr.length > 0) return true;
@@ -359,16 +359,16 @@ function localStorageHasAnyRecords() {
 function applyEmbeddedToLocalStorage(d) {
   if (!d || typeof d !== 'object') return;
   if (Array.isArray(d.transactions)) {
-    KStore.setItem('expense-tracker-data-v5', JSON.stringify(d.transactions));
+    localStorage.setItem('expense-tracker-data-v5', JSON.stringify(d.transactions));
   }
   if (Array.isArray(d.diningRecords)) {
-    KStore.setItem('expense-tracker-dining-v1', JSON.stringify(d.diningRecords));
+    localStorage.setItem('expense-tracker-dining-v1', JSON.stringify(d.diningRecords));
   }
   if (Array.isArray(d.travelRecords)) {
-    KStore.setItem('expense-tracker-travel-v1', JSON.stringify(d.travelRecords));
+    localStorage.setItem('expense-tracker-travel-v1', JSON.stringify(d.travelRecords));
   }
   if (Array.isArray(d.buySellItems)) {
-    KStore.setItem('expense-tracker-buysell-v1', JSON.stringify(d.buySellItems));
+    localStorage.setItem('expense-tracker-buysell-v1', JSON.stringify(d.buySellItems));
   }
   if (d.settings && typeof d.settings === 'object') {
     const merged = {
@@ -388,13 +388,13 @@ function applyEmbeddedToLocalStorage(d) {
         HKD: 1
       };
     }
-    KStore.setItem('expense-tracker-settings-v3', JSON.stringify(merged));
+    localStorage.setItem('expense-tracker-settings-v3', JSON.stringify(merged));
   }
   if (Array.isArray(d.categories)) {
-    KStore.setItem('expense-tracker-categories', JSON.stringify(d.categories));
+    localStorage.setItem('expense-tracker-categories', JSON.stringify(d.categories));
   }
   if (d.theme) {
-    KStore.setItem('expense-tracker-theme', JSON.stringify(d.theme));
+    localStorage.setItem('expense-tracker-theme', JSON.stringify(d.theme));
   }
 }
 (function seedFromEmbedded() {
@@ -421,10 +421,10 @@ function applyEmbeddedToLocalStorage(d) {
 function useLocalStorage(key, initialValue, onChange) {
   const [storedValue, setStoredValue] = useState(() => {
     try {
-      const item = KStore.getItem(key);
+      const item = window.localStorage.getItem(key);
       return item ? JSON.parse(item) : initialValue;
     } catch (error) {
-      console.error("讀取本機儲存錯誤", error);
+      console.error("讀取 localStorage 錯誤", error);
       return initialValue;
     }
   });
@@ -440,9 +440,9 @@ function useLocalStorage(key, initialValue, onChange) {
     const toWrite = valueOverride === undefined ? pendingRef.current : valueOverride;
     pendingRef.current = null;
     try {
-      KStore.setItem(key, JSON.stringify(toWrite));
+      window.localStorage.setItem(key, JSON.stringify(toWrite));
     } catch (error) {
-      console.error("寫入本機儲存錯誤", error);
+      console.error("寫入 localStorage 錯誤", error);
       try {
         window.dispatchEvent(new CustomEvent('kumamon-storage-error', {
           detail: {
@@ -487,14 +487,14 @@ function useLocalStorage(key, initialValue, onChange) {
 const LOCAL_MODIFIED_KEY = 'expense-tracker-last-modified';
 function getLocalModified() {
   try {
-    return KStore.getItem(LOCAL_MODIFIED_KEY) || null;
+    return localStorage.getItem(LOCAL_MODIFIED_KEY) || null;
   } catch {
     return null;
   }
 }
 function setLocalModified(iso) {
   try {
-    KStore.setItem(LOCAL_MODIFIED_KEY, iso || new Date().toISOString());
+    localStorage.setItem(LOCAL_MODIFIED_KEY, iso || new Date().toISOString());
   } catch {}
 }
 function touchLocalModified() {
@@ -505,7 +505,7 @@ function touchLocalModified() {
 function readLocalDataSnapshot() {
   const get = (k, def) => {
     try {
-      const raw = KStore.getItem(k);
+      const raw = localStorage.getItem(k);
       return raw ? JSON.parse(raw) : def;
     } catch {
       return def;
@@ -1183,6 +1183,527 @@ const PhotoLightbox = ({
     className: "w-full h-full object-cover"
   }))))));
 };
+const RECEIPT_OCR_API_URL = 'https://receipt-ocr-api-933913059638.asia-southeast1.run.app/scan';
+const RECEIPT_TRADITIONAL_PHRASES = {
+  '餐厅': '餐廳',
+  '饮料': '飲料',
+  '饮品': '飲品',
+  '菜单': '菜單',
+  '牛肉面': '牛肉麵',
+  '炒面': '炒麵',
+  '汤面': '湯麵',
+  '面条': '麵條'
+};
+const RECEIPT_TRADITIONAL_CHARS = {
+  '万': '萬',
+  '与': '與',
+  '东': '東',
+  '乐': '樂',
+  '买': '買',
+  '云': '雲',
+  '亚': '亞',
+  '产': '產',
+  '众': '眾',
+  '优': '優',
+  '会': '會',
+  '传': '傳',
+  '伤': '傷',
+  '价': '價',
+  '份': '份',
+  '体': '體',
+  '余': '餘',
+  '关': '關',
+  '兴': '興',
+  '农': '農',
+  '冻': '凍',
+  '凤': '鳳',
+  '刘': '劉',
+  '则': '則',
+  '刚': '剛',
+  '创': '創',
+  '务': '務',
+  '动': '動',
+  '区': '區',
+  '华': '華',
+  '卖': '賣',
+  '卫': '衛',
+  '历': '歷',
+  '压': '壓',
+  '发': '發',
+  '变': '變',
+  '叶': '葉',
+  '号': '號',
+  '听': '聽',
+  '启': '啟',
+  '员': '員',
+  '园': '園',
+  '圆': '圓',
+  '图': '圖',
+  '场': '場',
+  '块': '塊',
+  '坚': '堅',
+  '坛': '壇',
+  '坏': '壞',
+  '声': '聲',
+  '处': '處',
+  '备': '備',
+  '头': '頭',
+  '夹': '夾',
+  '夺': '奪',
+  '奖': '獎',
+  '妇': '婦',
+  '妈': '媽',
+  '学': '學',
+  '实': '實',
+  '宝': '寶',
+  '对': '對',
+  '寻': '尋',
+  '导': '導',
+  '将': '將',
+  '层': '層',
+  '属': '屬',
+  '岁': '歲',
+  '岛': '島',
+  '岭': '嶺',
+  '币': '幣',
+  '师': '師',
+  '帐': '帳',
+  '带': '帶',
+  '帮': '幫',
+  '常': '常',
+  '庄': '莊',
+  '庆': '慶',
+  '库': '庫',
+  '应': '應',
+  '开': '開',
+  '异': '異',
+  '张': '張',
+  '归': '歸',
+  '当': '當',
+  '录': '錄',
+  '形': '形',
+  '彻': '徹',
+  '忧': '憂',
+  '怀': '懷',
+  '态': '態',
+  '总': '總',
+  '恋': '戀',
+  '恶': '惡',
+  '惊': '驚',
+  '愿': '願',
+  '戏': '戲',
+  '户': '戶',
+  '扬': '揚',
+  '数': '數',
+  '断': '斷',
+  '无': '無',
+  '旧': '舊',
+  '时': '時',
+  '显': '顯',
+  '术': '術',
+  '机': '機',
+  '杀': '殺',
+  '杂': '雜',
+  '权': '權',
+  '条': '條',
+  '来': '來',
+  '杨': '楊',
+  '极': '極',
+  '构': '構',
+  '标': '標',
+  '样': '樣',
+  '树': '樹',
+  '桥': '橋',
+  '欢': '歡',
+  '欧': '歐',
+  '汤': '湯',
+  '没': '沒',
+  '济': '濟',
+  '测': '測',
+  '灯': '燈',
+  '灵': '靈',
+  '点': '點',
+  '炼': '煉',
+  '热': '熱',
+  '爱': '愛',
+  '爷': '爺',
+  '牵': '牽',
+  '状': '狀',
+  '独': '獨',
+  '环': '環',
+  '现': '現',
+  '电': '電',
+  '画': '畫',
+  '疗': '療',
+  '盘': '盤',
+  '着': '著',
+  '礼': '禮',
+  '祸': '禍',
+  '种': '種',
+  '积': '積',
+  '称': '稱',
+  '稳': '穩',
+  '窥': '窺',
+  '竞': '競',
+  '笔': '筆',
+  '笼': '籠',
+  '类': '類',
+  '粮': '糧',
+  '红': '紅',
+  '纪': '紀',
+  '约': '約',
+  '级': '級',
+  '纯': '純',
+  '纲': '綱',
+  '纳': '納',
+  '纸': '紙',
+  '纹': '紋',
+  '线': '線',
+  '练': '練',
+  '组': '組',
+  '细': '細',
+  '织': '織',
+  '经': '經',
+  '结': '結',
+  '绕': '繞',
+  '给': '給',
+  '绝': '絕',
+  '统': '統',
+  '继': '繼',
+  '绩': '績',
+  '网': '網',
+  '罗': '羅',
+  '罚': '罰',
+  '职': '職',
+  '联': '聯',
+  '聪': '聰',
+  '肃': '肅',
+  '肠': '腸',
+  '肤': '膚',
+  '腾': '騰',
+  '舆': '輿',
+  '舰': '艦',
+  '艺': '藝',
+  '节': '節',
+  '药': '藥',
+  '虽': '雖',
+  '虑': '慮',
+  '虫': '蟲',
+  '补': '補',
+  '装': '裝',
+  '见': '見',
+  '观': '觀',
+  '规': '規',
+  '计': '計',
+  '订': '訂',
+  '认': '認',
+  '让': '讓',
+  '训': '訓',
+  '议': '議',
+  '记': '記',
+  '讲': '講',
+  '许': '許',
+  '论': '論',
+  '设': '設',
+  '访': '訪',
+  '证': '證',
+  '评': '評',
+  '识': '識',
+  '词': '詞',
+  '译': '譯',
+  '试': '試',
+  '话': '話',
+  '该': '該',
+  '详': '詳',
+  '语': '語',
+  '误': '誤',
+  '请': '請',
+  '读': '讀',
+  '课': '課',
+  '谁': '誰',
+  '调': '調',
+  '谅': '諒',
+  '谈': '談',
+  '谢': '謝',
+  '贝': '貝',
+  '负': '負',
+  '贡': '貢',
+  '财': '財',
+  '责': '責',
+  '贤': '賢',
+  '败': '敗',
+  '货': '貨',
+  '质': '質',
+  '购': '購',
+  '贮': '貯',
+  '贯': '貫',
+  '贵': '貴',
+  '费': '費',
+  '资': '資',
+  '赌': '賭',
+  '赏': '賞',
+  '赖': '賴',
+  '赶': '趕',
+  '赵': '趙',
+  '车': '車',
+  '转': '轉',
+  '轻': '輕',
+  '较': '較',
+  '辅': '輔',
+  '辆': '輛',
+  '辉': '輝',
+  '输': '輸',
+  '辖': '轄',
+  '迁': '遷',
+  '过': '過',
+  '还': '還',
+  '这': '這',
+  '进': '進',
+  '远': '遠',
+  '连': '連',
+  '迟': '遲',
+  '适': '適',
+  '选': '選',
+  '遗': '遺',
+  '邮': '郵',
+  '邻': '鄰',
+  '钟': '鐘',
+  '钢': '鋼',
+  '钱': '錢',
+  '铁': '鐵',
+  '银': '銀',
+  '链': '鏈',
+  '销': '銷',
+  '锁': '鎖',
+  '锅': '鍋',
+  '键': '鍵',
+  '长': '長',
+  '门': '門',
+  '闭': '閉',
+  '问': '問',
+  '间': '間',
+  '闻': '聞',
+  '队': '隊',
+  '阳': '陽',
+  '阴': '陰',
+  '际': '際',
+  '陆': '陸',
+  '陈': '陳',
+  '随': '隨',
+  '难': '難',
+  '雾': '霧',
+  '静': '靜',
+  '页': '頁',
+  '顶': '頂',
+  '项': '項',
+  '顺': '順',
+  '须': '須',
+  '顾': '顧',
+  '顿': '頓',
+  '预': '預',
+  '领': '領',
+  '饭': '飯',
+  '饮': '飲',
+  '馆': '館',
+  '馋': '饞',
+  '马': '馬',
+  '驳': '駁',
+  '驻': '駐',
+  '驾': '駕',
+  '骂': '罵',
+  '验': '驗',
+  '鱼': '魚',
+  '鲜': '鮮',
+  '鸟': '鳥',
+  '鸡': '雞',
+  '鸣': '鳴',
+  '鸭': '鴨',
+  '鹅': '鵝',
+  '麦': '麥',
+  '黄': '黃',
+  '齐': '齊',
+  '龙': '龍'
+};
+function receiptToTraditional(text) {
+  let result = String(text || '');
+  const phrases = Object.keys(RECEIPT_TRADITIONAL_PHRASES).sort((a, b) => b.length - a.length);
+  phrases.forEach(phrase => {
+    result = result.split(phrase).join(RECEIPT_TRADITIONAL_PHRASES[phrase]);
+  });
+  return result.replace(/[\u3400-\u9fff]/g, character => RECEIPT_TRADITIONAL_CHARS[character] || character);
+}
+const RECEIPT_RESTAURANTS = ['譚仔三哥米線', '譚仔雲南米線', '大家樂', '大快活', '美心MX', '翠華餐廳', '澳洲牛奶公司', '華星冰室', '金鳳茶餐廳', '蘭芳園', '敏華冰室', '南記粉麵', '麥當勞', '肯德基', '吉野家', '薩莉亞', '太興燒味', '海鮮酒家', '稻香', '富臨皇宮'];
+const RECEIPT_FOODS = [...RECEIPT_RESTAURANTS, '蜜汁叉燒皇', '菜心', '招牌花膠小炒皇', '魚滑鮮菌浸菜苗', '絲苗白飯', '羅漢齋炒麵', '凍檸茶', '熱檸茶', '凍奶茶', '熱奶茶', '凍檸水', '熱檸水', '凍咖啡', '熱咖啡', '凍鴛鴦', '熱鴛鴦', '無糖可樂', '可口可樂', '酸辣湯米線', '麻辣湯米線', '清湯米線', '尖椒皮蛋', '蒜泥白肉', '口水雞', '紅油抄手', '炸醬麵', '雲吞麵', '魚蛋粉', '牛腩麵', '叉燒飯', '燒鵝飯', '豉油雞飯', '咖喱牛腩飯', '豬扒包', '蛋撻', '菠蘿油', '西多士', '咖喱魚蛋', '燒賣', '脆香雞翼', '蜜味脆雞', '麥樂雞', '魚柳包', '豬柳蛋漢堡'];
+function receiptNameMatch(rawName, dictionary) {
+  const name = receiptToTraditional(rawName).trim();
+  if (!name) return name;
+  const exact = dictionary.find(item => name.includes(item));
+  if (exact) return exact;
+  const core = name.replace(/^\d{3,5}\s+/, '').replace(/^\[[^\]]+\]\s*/, '').trim();
+  let bestMatch = '';
+  let bestScore = 0;
+  dictionary.forEach(candidate => {
+    if (Math.abs(candidate.length - core.length) > 2) return;
+    const previous = Array.from({
+      length: core.length + 1
+    }, (_, i) => i);
+    for (let i = 1; i <= candidate.length; i++) {
+      let diagonal = previous[0];
+      previous[0] = i;
+      for (let j = 1; j <= core.length; j++) {
+        const above = previous[j];
+        previous[j] = Math.min(previous[j] + 1, previous[j - 1] + 1, diagonal + (candidate[i - 1] === core[j - 1] ? 0 : 1));
+        diagonal = above;
+      }
+    }
+    const score = 1 - previous[core.length] / Math.max(candidate.length, core.length, 1);
+    if (score > bestScore) {
+      bestScore = score;
+      bestMatch = candidate;
+    }
+  });
+  return bestScore >= 0.72 ? bestMatch : name;
+}
+function parseReceiptItemRow(rowText) {
+  const text = String(rowText || '').replace(/^\s*\d{3,5}(?=\s|$)/, ' ');
+  const numberPattern = /[\d,]+(?:\.\d{1,2})?/g;
+  const values = [];
+  let match;
+  while ((match = numberPattern.exec(text)) !== null) {
+    const value = Number(match[0].replace(/,/g, ''));
+    if (Number.isFinite(value) && value > 0) values.push(value);
+  }
+  if (!values.length) return null;
+  const price = Math.max(...values);
+  const quantityCandidates = values.length === 2 ? values.filter(value => value !== price && Number.isInteger(value) && value <= 99) : [];
+  const quantity = quantityCandidates.length ? Math.min(...quantityCandidates) : 1;
+  const name = text.replace(numberPattern, ' ').replace(/[$＄]/g, ' ').replace(/\bHK\b/gi, ' ').replace(/^\[[^\]]+\]\s*/, '').replace(/^\s*[xX×]\s*/, '').replace(/\s+/g, ' ').trim();
+  if (name.length < 2) return null;
+  return {
+    name,
+    price: String(price),
+    quantity
+  };
+}
+function parseReceiptOcrResponse(payload) {
+  let explicitText = '';
+  let sourceLines = [];
+  if (typeof payload === 'string') {
+    explicitText = payload;
+  } else if (Array.isArray(payload)) {
+    sourceLines = payload;
+  } else if (payload && typeof payload === 'object') {
+    explicitText = typeof payload.text === 'string' ? payload.text : typeof payload.full_text === 'string' ? payload.full_text : '';
+    if (Array.isArray(payload.lines)) sourceLines = payload.lines;else if (Array.isArray(payload.words)) sourceLines = payload.words;else if (Array.isArray(payload.boxes)) sourceLines = payload.boxes;else if (payload.data && Array.isArray(payload.data.lines)) sourceLines = payload.data.lines;else if (payload.result && Array.isArray(payload.result.lines)) sourceLines = payload.result.lines;
+  }
+  const lines = sourceLines.map((item, index) => {
+    const text = typeof item === 'string' ? item : String(item && (item.text || item.transcription || item.label) || '').trim();
+    if (!text) return null;
+    const candidate = item && typeof item === 'object' && (item.bbox || item.box || item.points || item.polygon);
+    let bbox = null;
+    if (Array.isArray(candidate)) {
+      const points = candidate.filter(point => Array.isArray(point) && point.length >= 2).map(point => [Number(point[0]), Number(point[1])]).filter(point => Number.isFinite(point[0]) && Number.isFinite(point[1]));
+      if (points.length) bbox = {
+        x0: Math.min(...points.map(point => point[0])),
+        y0: Math.min(...points.map(point => point[1])),
+        x1: Math.max(...points.map(point => point[0])),
+        y1: Math.max(...points.map(point => point[1]))
+      };
+    } else if (candidate && typeof candidate === 'object') {
+      const x0 = Number(candidate.x0 ?? candidate.left ?? candidate.x);
+      const y0 = Number(candidate.y0 ?? candidate.top ?? candidate.y);
+      const x1 = Number(candidate.x1 ?? Number(candidate.x) + Number(candidate.width));
+      const y1 = Number(candidate.y1 ?? Number(candidate.y) + Number(candidate.height));
+      if ([x0, y0, x1, y1].every(Number.isFinite)) bbox = {
+        x0,
+        y0,
+        x1,
+        y1
+      };
+    }
+    return {
+      text: receiptToTraditional(text),
+      bbox,
+      index
+    };
+  }).filter(Boolean);
+  if (!lines.length && explicitText) {
+    explicitText.split(/\r?\n/).map(line => receiptToTraditional(line.trim())).filter(Boolean).forEach((text, index) => {
+      lines.push({
+        text,
+        bbox: {
+          x0: 0,
+          y0: index * 40,
+          x1: 1000,
+          y1: index * 40 + 30
+        },
+        index
+      });
+    });
+  }
+  if (!lines.length) return {
+    restaurant: '',
+    dishes: [],
+    total: ''
+  };
+  const ordered = lines.sort((a, b) => {
+    const ay = a.bbox ? (a.bbox.y0 + a.bbox.y1) / 2 : a.index * 40;
+    const by = b.bbox ? (b.bbox.y0 + b.bbox.y1) / 2 : b.index * 40;
+    return Math.abs(ay - by) > 8 ? ay - by : (a.bbox ? a.bbox.x0 : 0) - (b.bbox ? b.bbox.x0 : 0);
+  });
+  const heights = ordered.filter(line => line.bbox).map(line => line.bbox.y1 - line.bbox.y0).filter(height => height > 0);
+  const rowTolerance = Math.max(12, heights.length ? Math.min(...heights) * 0.75 : 12);
+  const rows = [];
+  ordered.forEach((line, index) => {
+    const y = line.bbox ? (line.bbox.y0 + line.bbox.y1) / 2 : index * 40;
+    let row = rows.find(candidate => Math.abs(candidate.y - y) < rowTolerance);
+    if (!row) {
+      row = {
+        y,
+        lines: []
+      };
+      rows.push(row);
+    }
+    row.lines.push(line);
+    row.y = row.lines.reduce((sum, item) => sum + (item.bbox ? (item.bbox.y0 + item.bbox.y1) / 2 : item.index * 40), 0) / row.lines.length;
+  });
+  const totalPattern = /(應收|應付|總額|總計|合計|total|net|amount|payable)/i;
+  const adjustmentPattern = /(服務費|加一|service|折扣|優惠|減免|discount|coupon|promo)/i;
+  const skipPattern = /(台號|檯號|機號|人數|印單|日期|時間|電話|tel|收銀|現金|找續|八達通|信用卡|歡迎光臨|謝謝惠顧|小計|subtotal)/i;
+  const pricePattern = /-?[\d,]+(?:\.\d{1,2})?/g;
+  let restaurant = '';
+  let total = '';
+  const dishes = [];
+  rows.forEach((row, rowIndex) => {
+    const rowText = row.lines.map(line => line.text).join(' ').trim();
+    if (!rowText) return;
+    if (/(小計|subtotal)/i.test(rowText) && !/(應收|應付|總額|總計|合計)/i.test(rowText)) return;
+    const prices = rowText.match(pricePattern) || [];
+    const lastPrice = prices.length ? Number(prices[prices.length - 1].replace(/,/g, '')) : NaN;
+    if (totalPattern.test(rowText) && Number.isFinite(lastPrice) && lastPrice > 0) {
+      total = String(lastPrice);
+      return;
+    }
+    if (adjustmentPattern.test(rowText) || skipPattern.test(rowText)) return;
+    const parsedItem = parseReceiptItemRow(rowText);
+    if (parsedItem && dishes.length < 10) {
+      dishes.push({
+        ...parsedItem,
+        name: receiptNameMatch(parsedItem.name, RECEIPT_FOODS)
+      });
+      return;
+    }
+    if (!restaurant && rowIndex < 5 && !prices.length && rowText.length >= 2 && rowText.length <= 40) {
+      const cleaned = rowText.replace(/[\d\-/:]+/g, '').trim();
+      if (cleaned.length >= 2) restaurant = receiptNameMatch(cleaned, RECEIPT_RESTAURANTS);
+    }
+  });
+  return {
+    restaurant,
+    dishes,
+    total
+  };
+}
 const DiningForm = ({
   initialData,
   onSave,
@@ -1191,19 +1712,22 @@ const DiningForm = ({
 }) => {
   const emptyDish = () => ({
     name: '',
-    price: ''
+    price: '',
+    quantity: '1'
   });
   const initDishes = () => {
     if (initialData && Array.isArray(initialData.dishes) && initialData.dishes.length) {
       return initialData.dishes.map(d => ({
         name: d.name || '',
-        price: d.price != null && d.price !== '' ? String(d.price) : ''
+        price: d.price != null && d.price !== '' ? String(d.price) : '',
+        quantity: String(d.quantity || d.qty || 1)
       })).slice(0, 10);
     }
     if (initialData && initialData.dish) {
       return [{
         name: initialData.dish,
-        price: ''
+        price: '',
+        quantity: '1'
       }];
     }
     return [emptyDish()];
@@ -1234,6 +1758,9 @@ const DiningForm = ({
   const [photoError, setPhotoError] = useState('');
   const cameraInputRef = useRef(null);
   const galleryInputRef = useRef(null);
+  const receiptInputRef = useRef(null);
+  const [receiptOcrLoading, setReceiptOcrLoading] = useState(false);
+  const [receiptOcrMessage, setReceiptOcrMessage] = useState(null);
   const addPhotoFiles = fileList => {
     const files = Array.from(fileList || []).filter(f => f && f.type && f.type.startsWith('image/'));
     if (!files.length) {
@@ -1297,11 +1824,90 @@ const DiningForm = ({
       if (raw === '') return;
       const n = parseFloat(raw);
       if (!isNaN(n) && n >= 0) {
-        sum += n;
+        const quantity = Math.max(1, parseInt(d.quantity, 10) || 1);
+        sum += n * quantity;
         any = true;
       }
     });
     return any ? Math.round(sum * 100) / 100 : null;
+  };
+  const onReceiptFileSelected = async e => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type || !file.type.startsWith('image/')) {
+      setReceiptOcrMessage({
+        type: 'error',
+        text: '請選擇有效的收據圖片。'
+      });
+      return;
+    }
+    setReceiptOcrLoading(true);
+    setReceiptOcrMessage({
+      type: 'info',
+      text: '正在辨識收據…'
+    });
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
+    try {
+      const imageBlob = await compressImageToJpeg(file, 1600, 0.88);
+      const formData = new FormData();
+      formData.append('file', imageBlob, 'receipt.jpg');
+      formData.append('lang', 'chi_tra+eng');
+      const apiUrl = new URL(RECEIPT_OCR_API_URL);
+      apiUrl.searchParams.set('lang', 'chi_tra+eng');
+      const response = await fetch(apiUrl.toString(), {
+        method: 'POST',
+        body: formData,
+        signal: controller.signal
+      });
+      const responseBody = await response.text();
+      let result;
+      try {
+        result = JSON.parse(responseBody);
+      } catch {
+        throw new Error(`OCR API 回傳格式無效（HTTP ${response.status}）。`);
+      }
+      if (!response.ok) {
+        throw new Error(`OCR API 請求失敗（HTTP ${response.status}）：${responseBody.slice(0, 200)}`);
+      }
+      if (result && result.success === false) {
+        throw new Error(result.error || result.message || 'OCR API 回報辨識失敗。');
+      }
+      const parsed = parseReceiptOcrResponse(result);
+      if (parsed.restaurant) {
+        setForm(prev => ({
+          ...prev,
+          restaurant: parsed.restaurant
+        }));
+      }
+      if (parsed.total && Number(parsed.total) > 0) {
+        setAmountManual(true);
+        setAmountExpr(parsed.total);
+      } else if (parsed.dishes.length) {
+        setAmountManual(false);
+      }
+      if (parsed.dishes.length) {
+        setDishes(parsed.dishes.slice(0, 10));
+      }
+      const details = [parsed.restaurant ? '餐廳名稱' : '', parsed.dishes.length ? `${parsed.dishes.length} 道菜式` : '', parsed.total ? '總金額' : ''].filter(Boolean);
+      setReceiptOcrMessage(details.length ? {
+        type: 'success',
+        text: `辨識完成，已填入${details.join('、')}，請核對內容。`
+      } : {
+        type: 'warning',
+        text: '未能辨識餐廳或菜式，請檢查收據圖片後再試。'
+      });
+    } catch (error) {
+      const message = error && error.name === 'AbortError' ? '收據辨識逾時，請稍後再試。' : error && error.message || '收據辨識失敗，請檢查網絡後再試。';
+      setReceiptOcrMessage({
+        type: 'error',
+        text: message
+      });
+    } finally {
+      clearTimeout(timeoutId);
+      setReceiptOcrLoading(false);
+    }
   };
   useEffect(() => {
     if (amountManual) return;
@@ -1325,7 +1931,8 @@ const DiningForm = ({
     let amountNum = evaluateExpression(amountExpr);
     const cleanedDishes = dishes.map(d => ({
       name: (d.name || '').trim(),
-      price: d.price === '' || d.price == null ? null : parseFloat(String(d.price).replace(/,/g, '')) || null
+      price: d.price === '' || d.price == null ? null : parseFloat(String(d.price).replace(/,/g, '')) || null,
+      quantity: Math.max(1, parseInt(d.quantity, 10) || 1)
     })).filter(d => d.name);
     if (isNaN(amountNum) || amountNum <= 0) {
       const s = sumDishPrices(dishes);
@@ -1506,6 +2113,16 @@ const DiningForm = ({
     placeholder: `第 ${idx + 1} 道菜名`,
     className: "flex-1 min-w-0 px-2 py-1.5 text-sm border border-zinc-300 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800"
   }), React.createElement("input", {
+    type: "number",
+    min: "1",
+    step: "1",
+    inputMode: "numeric",
+    value: d.quantity || '1',
+    onChange: e => updateDish(idx, 'quantity', e.target.value),
+    placeholder: "\u6578\u91CF",
+    "aria-label": `第 ${idx + 1} 道菜數量`,
+    className: "w-14 px-1.5 py-1.5 text-sm border border-zinc-300 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-center"
+  }), React.createElement("input", {
     type: "text",
     inputMode: "decimal",
     value: d.price,
@@ -1519,7 +2136,7 @@ const DiningForm = ({
     title: "\u79FB\u9664"
   }, "\u2715"))), React.createElement("p", {
     className: "text-[11px] text-zinc-500"
-  }, "\u586B\u5BEB\u50F9\u9322\u5F8C\u6703\u81EA\u52D5\u52A0\u7E3D\u5230\u4E0B\u65B9\u7E3D\u91D1\u984D", autoSum != null ? `（目前合計 ${autoSum}）` : '')), React.createElement("div", null, React.createElement("label", {
+  }, "\u6578\u91CF \xD7 \u50F9\u9322\u6703\u81EA\u52D5\u52A0\u7E3D\u5230\u4E0B\u65B9\u7E3D\u91D1\u984D", autoSum != null ? `（目前合計 ${autoSum}）` : '')), React.createElement("div", null, React.createElement("label", {
     className: "block text-sm font-medium mb-1"
   }, "\u7E3D\u91D1\u984D"), React.createElement("div", {
     className: "flex gap-2"
@@ -1571,7 +2188,27 @@ const DiningForm = ({
     onClick: () => galleryInputRef.current && galleryInputRef.current.click(),
     disabled: photoUploading || photoItems.length >= MAX_RECORD_PHOTOS,
     className: "inline-flex items-center gap-1.5 px-3 py-2 text-sm rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50"
-  }, React.createElement(Icons.Image, null), " \u76F8\u7C3F\u591A\u9078")), React.createElement("input", {
+  }, React.createElement(Icons.Image, null), " \u76F8\u7C3F\u591A\u9078"), React.createElement("button", {
+    type: "button",
+    onClick: () => receiptInputRef.current && receiptInputRef.current.click(),
+    disabled: receiptOcrLoading,
+    className: "inline-flex items-center gap-1.5 px-3 py-2 text-sm rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/40 disabled:opacity-50"
+  }, React.createElement("svg", {
+    "aria-hidden": "true",
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: "1.8",
+    className: "w-4 h-4"
+  }, React.createElement("path", {
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    d: "M6 3.75h12a1.5 1.5 0 0 1 1.5 1.5v15L16.5 18l-3 2.25L10.5 18l-3 2.25L4.5 18V5.25A1.5 1.5 0 0 1 6 3.75Z"
+  }), React.createElement("path", {
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    d: "M8 8h8M8 11.5h8M8 15h4"
+  })), receiptOcrLoading ? '辨識中…' : '收據辨識')), React.createElement("input", {
     ref: cameraInputRef,
     type: "file",
     accept: "image/*",
@@ -1585,7 +2222,17 @@ const DiningForm = ({
     multiple: true,
     className: "hidden",
     onChange: onPickPhoto
-  }), photoItems.length > 0 && React.createElement("div", {
+  }), React.createElement("input", {
+    ref: receiptInputRef,
+    type: "file",
+    accept: "image/*",
+    className: "hidden",
+    onChange: onReceiptFileSelected
+  }), React.createElement("p", {
+    className: "mb-2 text-[11px] text-zinc-500"
+  }, "\u6536\u64DA\u5716\u7247\u53EA\u50B3\u9001\u81F3 Google Cloud Run \u8FA8\u8B58\uFF0C\u4E0D\u6703\u5B58\u5165 Supabase\u3002"), receiptOcrMessage && React.createElement("p", {
+    className: `mb-2 text-xs ${receiptOcrMessage.type === 'error' ? 'text-red-600 dark:text-red-400' : receiptOcrMessage.type === 'success' ? 'text-emerald-700 dark:text-emerald-400' : receiptOcrMessage.type === 'warning' ? 'text-amber-700 dark:text-amber-400' : 'text-zinc-500'}`
+  }, receiptOcrMessage.text), photoItems.length > 0 && React.createElement("div", {
     className: "grid grid-cols-3 gap-2"
   }, photoItems.map((item, idx) => React.createElement("div", {
     key: item.key,
@@ -3226,11 +3873,6 @@ const CategoryPieChart = ({
     className: "text-[10px] text-zinc-400 mt-2 leading-relaxed"
   }, "\u9EDE\u9078 tag \u7D0D\u5165\uFF0F\u6392\u9664\uFF1B\u672A\u9078\u7684\u985E\u5225\u4E0D\u8A08\u5165\u5713\u9905\u8207\u5408\u8A08\u3002")))));
 };
-function haptic(pattern) {
-  try {
-    if (navigator.vibrate) navigator.vibrate(pattern || [10]);
-  } catch (e) {}
-}
 const App = () => {
   const applyingCloudRef = useRef(null);
   const cloudSetterWriteRef = useRef(false);
@@ -3267,14 +3909,6 @@ const App = () => {
     buysell: buySellItems
   };
   const [mainTab, setMainTab] = useState('general');
-  const mainTabHapticSkip = useRef(true);
-  useEffect(() => {
-    if (mainTabHapticSkip.current) {
-      mainTabHapticSkip.current = false;
-      return;
-    }
-    haptic([10]);
-  }, [mainTab]);
   const MAIN_TABS = ['general', 'dining', 'travel', 'buysell'];
   const swipeStart = useRef(null);
   const onSwipeStart = e => {
@@ -3387,25 +4021,25 @@ const App = () => {
     setLocalModified(ts);
     try {
       if (Array.isArray(cloudData.transactions)) {
-        KStore.setItem('expense-tracker-data-v5', JSON.stringify(cloudData.transactions));
+        localStorage.setItem('expense-tracker-data-v5', JSON.stringify(cloudData.transactions));
       }
       if (Array.isArray(cloudData.diningRecords)) {
-        KStore.setItem('expense-tracker-dining-v1', JSON.stringify(cloudData.diningRecords));
+        localStorage.setItem('expense-tracker-dining-v1', JSON.stringify(cloudData.diningRecords));
       }
       if (Array.isArray(cloudData.travelRecords)) {
-        KStore.setItem('expense-tracker-travel-v1', JSON.stringify(cloudData.travelRecords));
+        localStorage.setItem('expense-tracker-travel-v1', JSON.stringify(cloudData.travelRecords));
       }
       if (Array.isArray(cloudData.buySellItems)) {
-        KStore.setItem('expense-tracker-buysell-v1', JSON.stringify(cloudData.buySellItems));
+        localStorage.setItem('expense-tracker-buysell-v1', JSON.stringify(cloudData.buySellItems));
       }
       if (nextSettings) {
-        KStore.setItem('expense-tracker-settings-v3', JSON.stringify(nextSettings));
+        localStorage.setItem('expense-tracker-settings-v3', JSON.stringify(nextSettings));
       }
       if (Array.isArray(cloudData.categories)) {
-        KStore.setItem('expense-tracker-categories', JSON.stringify(cloudData.categories));
+        localStorage.setItem('expense-tracker-categories', JSON.stringify(cloudData.categories));
       }
       if (cloudData.theme) {
-        KStore.setItem('expense-tracker-theme', JSON.stringify(cloudData.theme));
+        localStorage.setItem('expense-tracker-theme', JSON.stringify(cloudData.theme));
       }
     } catch (e) {
       console.warn('applyCloudPayload sync flush failed', e);
@@ -3798,10 +4432,10 @@ const App = () => {
   useEffect(() => {
     try {
       let oldRates = null;
-      const raw = KStore.getItem('expense-tracker-buysell-rates-v1');
+      const raw = localStorage.getItem('expense-tracker-buysell-rates-v1');
       if (raw) {
         oldRates = JSON.parse(raw);
-        KStore.removeItem('expense-tracker-buysell-rates-v1');
+        localStorage.removeItem('expense-tracker-buysell-rates-v1');
       }
       setSettings(prev => {
         const merged = {
@@ -3820,13 +4454,10 @@ const App = () => {
     } catch (e) {}
   }, []);
   const toggleTheme = () => setTheme(prev => prev === 'dark' ? 'light' : 'dark');
-  const showToast = (message, type = 'success') => {
-    if (type === 'success' && !/^(已從雲端更新|雲端有更新)/.test(message)) haptic([10]);
-    setToast({
-      message,
-      type
-    });
-  };
+  const showToast = (message, type = 'success') => setToast({
+    message,
+    type
+  });
   const cleanupRecordPhotos = async (recordType, recordId, replacementRecord = null) => {
     const groups = photoRecordsRef.current;
     const priorRecord = (groups[recordType] || []).find(record => record.id === recordId);
@@ -4842,7 +5473,7 @@ const App = () => {
       className: "flex flex-wrap gap-x-2"
     }, d.location && React.createElement("span", null, "\uD83D\uDCCD ", d.location), d.people ? React.createElement("span", null, "\uD83D\uDC65 ", d.people, " \u4EBA") : null), Array.isArray(d.dishes) && d.dishes.length > 0 ? React.createElement("div", {
       className: "text-zinc-600 dark:text-zinc-400"
-    }, "\uD83C\uDF7D ", d.dishes.map(x => x.name + (x.price != null ? ` ($${x.price})` : '')).join('、')) : d.dish ? React.createElement("div", null, "\uD83C\uDF7D ", d.dish) : null, d.note && React.createElement("div", {
+    }, "\uD83C\uDF7D ", d.dishes.map(x => x.name + (x.price != null ? ` (${Number(x.quantity || x.qty || 1) > 1 ? `${x.quantity || x.qty} × ` : ''}$${x.price})` : '')).join('、')) : d.dish ? React.createElement("div", null, "\uD83C\uDF7D ", d.dish) : null, d.note && React.createElement("div", {
       className: "text-zinc-400"
     }, d.note))), React.createElement("div", {
       className: "relative flex items-center gap-1 shrink-0"
