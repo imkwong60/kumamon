@@ -1581,6 +1581,31 @@ function isReceiptHeaderRow(text) {
 function isReceiptNonItemRow(text) {
   return RECEIPT_META.test(text) || RECEIPT_DATETIME.test(text) || RECEIPT_ADDRESS.test(text) || RECEIPT_US_STATE_ZIP.test(text) || RECEIPT_KEY_VALUE.test(text);
 }
+function cleanReceiptDishName(rest) {
+  const name = String(rest || '').replace(/\$\s*\d[\d,]*(?:\.\d+)?/g, ' ').replace(/\$/g, ' ').replace(/\bHKD?\b/gi, ' ').replace(/\[[^\]]*\]/g, ' ').replace(/^[晚午早夜]?\s*[>＞]\s*/, '').replace(/^[（(]\s*[例中大細小]\s*[）)]\s*/, '').replace(/^[\s.\-–—:：、,]+|[\s.\-–—:：、,]+$/g, '').replace(/\s+/g, ' ').trim();
+  return name.length >= 2 && /[A-Za-z\u3400-\u9fff]/.test(name) ? name : '';
+}
+// 沒有價錢的菜式行（只影菜單、或價錢欄沒被辨認到）：只取數量與名稱，價錢留空
+function parseReceiptNameOnlyRow(rowText) {
+  let rest = String(rowText || '').replace(/＄/g, '$').replace(/\s+/g, ' ').trim();
+  if (!rest || rest.length > 40) return null;
+  if (/^[-–—•*]\s*[^\d\s$]/.test(rest)) return null;
+  let quantity = 1;
+  const lead = rest.match(/^(\d{1,2})\s*[xX×]?\s+(?=\S)/);
+  if (lead && Number(lead[1]) > 0) {
+    quantity = Number(lead[1]);
+    rest = rest.slice(lead[0].length);
+  }
+  rest = rest.replace(/^\d{3,5}\s+/, '').replace(/^\d{1,3}[.)、．]\s*/, '');
+  const name = cleanReceiptDishName(rest);
+  if (!name) return null;
+  return {
+    name,
+    price: '',
+    quantity
+  };
+}
+const RECEIPT_RESTAURANT_HINT = /(餐廳|餐厅|酒家|酒樓|冰室|茶記|食堂|麵家|粉麵|飯店|restaurant|cafe|café|kitchen|grill|bistro|diner)/i;
 // 一行菜式 -> {name, price(單價), quantity}；收據上的金額是「該行總額」，所以單價 = 行總額 / 數量
 function parseReceiptItemRow(rowText) {
   const text = String(rowText || '').replace(/＄/g, '$').replace(/\s+/g, ' ').trim();
@@ -1616,8 +1641,8 @@ function parseReceiptItemRow(rowText) {
   const hintValue = hint ? Number(hint[1].replace(/,/g, '')) : NaN;
   let unit = lineTotal / quantity;
   if (quantity > 1 && Number.isFinite(hintValue) && Math.abs(hintValue - lineTotal) < 0.01) unit = lineTotal;
-  const name = rest.replace(/\$\s*\d[\d,]*(?:\.\d+)?/g, ' ').replace(/\$/g, ' ').replace(/\bHKD?\b/gi, ' ').replace(/\[[^\]]*\]/g, ' ').replace(/^[晚午早夜]?\s*[>＞]\s*/, '').replace(/^[（(]\s*[例中大細小]\s*[）)]\s*/, '').replace(/^[\s.\-–—:：、,]+|[\s.\-–—:：、,]+$/g, '').replace(/\s+/g, ' ').trim();
-  if (name.length < 2 || !/[A-Za-z\u3400-\u9fff]/.test(name)) return null;
+  const name = cleanReceiptDishName(rest);
+  if (!name) return null;
   return {
     name,
     price: String(Math.round(unit * 100) / 100),
@@ -1707,74 +1732,108 @@ function parseReceiptOcrResponse(payload) {
     row.y = row.lines.reduce((sum, item) => sum + (item.bbox ? (item.bbox.y0 + item.bbox.y1) / 2 : item.index * 40), 0) / row.lines.length;
   });
   const pricePattern = /-?[\d,]+(?:\.\d{1,2})?/g;
-  const hasHeader = rows.some(row => isReceiptHeaderRow(row.lines.map(line => line.text).join(' ')));
-  let inItems = !hasHeader;
-  let afterItems = false;
-  let restaurant = '';
-  let strongTotal = '';
-  let weakTotal = '';
-  const rawDishes = [];
-  rows.forEach((row, rowIndex) => {
-    const rowText = row.lines.map(line => line.text).join(' ').trim();
-    if (!rowText) return;
-    if (isReceiptHeaderRow(rowText)) {
-      inItems = true;
-      return;
-    }
-    const prices = rowText.match(pricePattern) || [];
-    const lastPrice = prices.length ? Number(prices[prices.length - 1].replace(/,/g, '')) : NaN;
-    // 小計 / 總計 / 服務費 / 稅 之後的行（找續、付款方式、日期、人均…）都不是菜式
-    if (RECEIPT_SUBTOTAL.test(rowText)) {
-      if (rawDishes.length) afterItems = true;
-      return;
-    }
-    if (RECEIPT_STRONG_TOTAL.test(rowText) && Number.isFinite(lastPrice) && lastPrice > 0) {
-      strongTotal = String(lastPrice);
-      if (rawDishes.length) afterItems = true;
-      return;
-    }
-    if (RECEIPT_WEAK_TOTAL.test(rowText) && Number.isFinite(lastPrice) && lastPrice > 0) {
-      weakTotal = String(lastPrice);
-      if (rawDishes.length) afterItems = true;
-      return;
-    }
-    if (RECEIPT_ADJUSTMENT.test(rowText)) {
-      if (rawDishes.length) afterItems = true;
-      return;
-    }
-    if (afterItems || isReceiptNonItemRow(rowText)) return;
-    const parsedItem = inItems ? parseReceiptItemRow(rowText) : null;
-    if (parsedItem) {
-      rawDishes.push(parsedItem);
-      return;
-    }
-    // 長菜名被收據換行：沒有數字的短行接回上一道菜
-    if (inItems && rawDishes.length && !/\d/.test(rowText) && rowText.length <= 10) {
-      const previous = rawDishes[rawDishes.length - 1];
-      const needSpace = /[A-Za-z0-9)]$/.test(previous.name) && /^[A-Za-z0-9(]/.test(rowText);
-      previous.name = previous.name + (needSpace ? ' ' : '') + rowText;
-      return;
-    }
-    if (!restaurant && !rawDishes.length && rowIndex < 6 && !prices.length && rowText.length >= 2 && rowText.length <= 40) {
-      const cleaned = rowText.replace(/[\d\-/:]+/g, '').trim();
-      if (cleaned.length >= 2 && /[\u3400-\u9fff]|[A-Za-z]{3}/.test(cleaned)) restaurant = receiptNameMatch(cleaned, RECEIPT_RESTAURANTS);
-    }
-  });
-  // 名稱校正 + 相同名稱同單價合併成數量
-  const dishes = [];
-  rawDishes.forEach(item => {
-    const name = receiptNameMatch(item.name, RECEIPT_FOODS);
-    const existing = dishes.find(dish => dish.name === name && dish.price === item.price);
-    if (existing) existing.quantity += item.quantity;
-    else dishes.push({
-      ...item,
-      name
+  const rowTexts = rows.map(row => row.lines.map(line => line.text).join(' ').trim());
+  const hasHeader = rowTexts.some(isReceiptHeaderRow);
+  // mode 'priced'：一般收據（有價錢）；mode 'menu'：完全讀不到價錢時，改為只讀菜名
+  const scan = mode => {
+    let inItems = mode === 'menu' ? true : !hasHeader;
+    let afterItems = false;
+    let restaurant = '';
+    let strongTotal = '';
+    let weakTotal = '';
+    const rawDishes = [];
+    rowTexts.forEach((rowText, rowIndex) => {
+      if (!rowText) return;
+      if (isReceiptHeaderRow(rowText)) {
+        inItems = true;
+        return;
+      }
+      const prices = rowText.match(pricePattern) || [];
+      const lastPrice = prices.length ? Number(prices[prices.length - 1].replace(/,/g, '')) : NaN;
+      const startsWithQty = /^\s*\d{1,2}\s*[xX×]?\s+\S/.test(rowText);
+      // 小計 / 總計 之後的行（找續、付款方式、日期、人均…）都不是菜式
+      if (RECEIPT_SUBTOTAL.test(rowText) && !startsWithQty) {
+        if (rawDishes.length) afterItems = true;
+        return;
+      }
+      if (RECEIPT_STRONG_TOTAL.test(rowText) && !startsWithQty && Number.isFinite(lastPrice) && lastPrice > 0) {
+        strongTotal = String(lastPrice);
+        if (rawDishes.length) afterItems = true;
+        return;
+      }
+      if (RECEIPT_WEAK_TOTAL.test(rowText) && !startsWithQty && Number.isFinite(lastPrice) && lastPrice > 0) {
+        weakTotal = String(lastPrice);
+        if (rawDishes.length) afterItems = true;
+        return;
+      }
+      // 服務費 / 折扣 / 稅：只略過該行，不會令之後的菜式被丟掉；「1 優惠套餐 58」這類行首有數量的當菜式
+      if (RECEIPT_ADJUSTMENT.test(rowText) && !startsWithQty) return;
+      if (afterItems || isReceiptNonItemRow(rowText)) return;
+      if (inItems) {
+        const parsed = parseReceiptItemRow(rowText);
+        if (parsed) {
+          rawDishes.push(parsed);
+          return;
+        }
+        if (mode === 'priced') {
+          // 行首有數量但價錢沒被辨認到：保留菜名，價錢留空，由你自己補
+          if (startsWithQty) {
+            const nameOnly = parseReceiptNameOnlyRow(rowText);
+            if (nameOnly) {
+              rawDishes.push(nameOnly);
+              return;
+            }
+          }
+          // 長菜名被收據換行：沒有數字的短行接回上一道菜
+          if (rawDishes.length && !/\d/.test(rowText) && rowText.length <= 10) {
+            const previous = rawDishes[rawDishes.length - 1];
+            const needSpace = /[A-Za-z0-9)]$/.test(previous.name) && /^[A-Za-z0-9(]/.test(rowText);
+            previous.name = previous.name + (needSpace ? ' ' : '') + rowText;
+            return;
+          }
+        } else if (!prices.length && !(rowIndex < 6 && !rawDishes.length && RECEIPT_RESTAURANT_HINT.test(rowText))) {
+          const nameOnly = parseReceiptNameOnlyRow(rowText);
+          if (nameOnly) {
+            rawDishes.push(nameOnly);
+            return;
+          }
+        }
+      }
+      if (!restaurant && !rawDishes.length && rowIndex < 6 && !prices.length && rowText.length >= 2 && rowText.length <= 40) {
+        const cleaned = rowText.replace(/[\d\-/:]+/g, '').trim();
+        if (cleaned.length >= 2 && /[\u3400-\u9fff]|[A-Za-z]{3}/.test(cleaned)) restaurant = receiptNameMatch(cleaned, RECEIPT_RESTAURANTS);
+      }
     });
-  });
+    return {
+      restaurant,
+      rawDishes,
+      strongTotal,
+      weakTotal
+    };
+  };
+  let scanned = scan('priced');
+  if (!scanned.rawDishes.length) {
+    const menuScan = scan('menu');
+    if (menuScan.rawDishes.length) scanned = menuScan;
+  }
+  // 名稱校正；只有超過 10 行（app 上限）時，才把相同名稱同單價的行合併成數量
+  let dishes = scanned.rawDishes.map(item => ({
+    ...item,
+    name: receiptNameMatch(item.name, RECEIPT_FOODS)
+  }));
+  if (dishes.length > 10) {
+    const merged = [];
+    dishes.forEach(item => {
+      const existing = merged.find(dish => dish.name === item.name && dish.price === item.price);
+      if (existing) existing.quantity += item.quantity;
+      else merged.push(item);
+    });
+    dishes = merged;
+  }
   return {
-    restaurant,
+    restaurant: scanned.restaurant,
     dishes: dishes.slice(0, 10),
-    total: strongTotal || weakTotal
+    total: scanned.strongTotal || scanned.weakTotal
   };
 }
 const DiningForm = ({
