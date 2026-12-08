@@ -1189,11 +1189,11 @@ const RECEIPT_OCR_API_URL = 'https://receipt-ocr-api-933913059638.asia-southeast
 const RECEIPT_OCR_TIMEOUT_MS = 120000;
 // 等待超過這個時間，會提示「伺服器啟動中」（毫秒）
 const RECEIPT_OCR_SLOW_HINT_MS = 8000;
-// 菜式庫檔案：放在 index.html 同一個資料夾；讀不到才用下面的 Google Sheet，再不行就用內置版本
-const RECEIPT_DISH_DB_FILE = 'dish_db.csv';
+// 菜式庫 = 你的 Google Sheet「常用菜式庫 keyword」（須設為「知道連結的任何人可檢視」）。
+// 每次掃描收據都會重新讀取，所以改完 Sheet 不用重新整理頁面；讀不到時用上次快取或內置版本。
 const RECEIPT_DISH_DB_SHEET_ID = '1E01GQqN_OsL7O2pJzgy6m6ey-7P0VfDqHziq1DA02cQ';
-// 不想用 Google Sheet 後備就改成 ''
-const RECEIPT_DISH_DB_SHEET_URL = RECEIPT_DISH_DB_SHEET_ID ? 'https://docs.google.com/spreadsheets/d/' + RECEIPT_DISH_DB_SHEET_ID + '/gviz/tq?tqx=out:csv' : '';
+const RECEIPT_DISH_DB_SHEET_GID = '0';
+const RECEIPT_DISH_DB_SHEET_URL = 'https://docs.google.com/spreadsheets/d/' + RECEIPT_DISH_DB_SHEET_ID + '/gviz/tq?tqx=out:csv&gid=' + RECEIPT_DISH_DB_SHEET_GID;
 // 「核心關鍵字」要命中幾多比例（以組計：逗號分隔的每一組算一項）先當作配對成功。0.7 = 70%
 const RECEIPT_KEYWORD_MATCH_RATIO = 0.7;
 // 命中的關鍵字字數要佔菜名多少以上（避免「叉燒皇」被當成「叉燒飯」）。0.5 = 50%
@@ -1680,31 +1680,22 @@ async function fetchReceiptDishRows(url, bustCache) {
     const rows = parseReceiptCsv(await response.text());
     if (!rows.length || !/dish_?id/i.test(String(rows[0][0] || ''))) return null;
     const data = rows.slice(1).filter(r => r[0] && r[1]).map(r => r.slice(0, 6));
-    return compileReceiptDishDb(data).entries.length >= 1 ? data : null;
+    return compileReceiptDishDb(data).entries.length >= 10 ? data : null;
   } catch (error) {
     return null;
   } finally {
     if (timer) clearTimeout(timer);
   }
 }
-// 讀取順序：dish_db.csv（同資料夾）→ Google Sheet → 上次快取 / 內置版本。失敗不影響辨識
+// 由 Google Sheet 同步菜式庫。失敗（離線 / 被擋 / 未公開）就保留現有版本，不影響辨識
 async function syncReceiptDishDb() {
-  for (const source of [{
-    url: RECEIPT_DISH_DB_FILE,
-    bust: true
-  }, {
-    url: RECEIPT_DISH_DB_SHEET_URL,
-    bust: false
-  }]) {
-    const data = await fetchReceiptDishRows(source.url, source.bust);
-    if (!data) continue;
-    receiptDishDb = compileReceiptDishDb(data);
-    try {
-      localStorage.setItem(RECEIPT_DISH_DB_CACHE_KEY, JSON.stringify(data));
-    } catch (error) {}
-    return source.url;
-  }
-  return null;
+  const data = await fetchReceiptDishRows(RECEIPT_DISH_DB_SHEET_URL, true);
+  if (!data) return false;
+  receiptDishDb = compileReceiptDishDb(data);
+  try {
+    localStorage.setItem(RECEIPT_DISH_DB_CACHE_KEY, JSON.stringify(data));
+  } catch (error) {}
+  return true;
 }
 (function initReceiptDishDb() {
   try {
@@ -2243,6 +2234,7 @@ const DiningForm = ({
     });
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), RECEIPT_OCR_TIMEOUT_MS);
+    const dishDbSync = syncReceiptDishDb();
     const slowHintId = setTimeout(() => setReceiptOcrMessage({
       type: 'info',
       text: '辨識伺服器啟動中（首次使用較慢，最多等約 ' + Math.round(RECEIPT_OCR_TIMEOUT_MS / 1000) + ' 秒）…'
@@ -2273,6 +2265,7 @@ const DiningForm = ({
         throw new Error(result.error || result.message || 'OCR API 回報辨識失敗。');
       }
       console.debug('[receipt-ocr] raw response', result);
+      await Promise.race([dishDbSync, new Promise(resolve => setTimeout(resolve, 2000))]);
       const parsed = parseReceiptOcrResponse(result);
       if (parsed.restaurant) {
         setForm(prev => ({
