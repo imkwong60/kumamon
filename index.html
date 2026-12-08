@@ -1855,7 +1855,7 @@ function parseReceiptNameOnlyRow(rowText) {
   return {
     name,
     price: '',
-    quantity
+    quantity: 1
   };
 }
 const RECEIPT_RESTAURANT_HINT = /(餐廳|餐厅|酒家|酒樓|冰室|茶記|食堂|麵家|粉麵|飯店|restaurant|cafe|café|kitchen|grill|bistro|diner)/i;
@@ -1892,14 +1892,15 @@ function parseReceiptItemRow(rowText) {
   // 名稱內的單價提示 (晚茶$13)
   const hint = rest.match(/\$\s*(\d[\d,]*(?:\.\d+)?)/);
   const hintValue = hint ? Number(hint[1].replace(/,/g, '')) : NaN;
-  let unit = lineTotal / quantity;
-  if (quantity > 1 && Number.isFinite(hintValue) && Math.abs(hintValue - lineTotal) < 0.01) unit = lineTotal;
+  // 表單只有「價錢」欄：價錢 = 該行總額（例如 4 × 晚茶$13 = 52）
+  let rowTotal = lineTotal;
+  if (quantity > 1 && Number.isFinite(hintValue) && Math.abs(hintValue - lineTotal) < 0.01) rowTotal = lineTotal * quantity;
   const name = cleanReceiptDishName(rest);
   if (!name) return null;
   return {
     name,
-    price: String(Math.round(unit * 100) / 100),
-    quantity
+    price: String(Math.round(rowTotal * 100) / 100),
+    quantity: 1
   };
 }
 function parseReceiptOcrResponse(payload) {
@@ -2077,9 +2078,10 @@ function parseReceiptOcrResponse(payload) {
   if (dishes.length > 10) {
     const merged = [];
     dishes.forEach(item => {
-      const existing = merged.find(dish => dish.name === item.name && dish.price === item.price);
-      if (existing) existing.quantity += item.quantity;
-      else merged.push(item);
+      const existing = merged.find(dish => dish.name === item.name);
+      if (existing) {
+        if (existing.price !== '' && item.price !== '') existing.price = String(Math.round((Number(existing.price) + Number(item.price)) * 100) / 100);
+      } else merged.push(item);
     });
     dishes = merged;
   }
@@ -2102,11 +2104,16 @@ const DiningForm = ({
   });
   const initDishes = () => {
     if (initialData && Array.isArray(initialData.dishes) && initialData.dishes.length) {
-      return initialData.dishes.map(d => ({
-        name: d.name || '',
-        price: d.price != null && d.price !== '' ? String(d.price) : '',
-        quantity: String(d.quantity || d.qty || 1)
-      })).slice(0, 10);
+      // 舊記錄若有數量，換算成「該行總額」，合計不變
+      return initialData.dishes.map(d => {
+        const quantity = Math.max(1, parseInt(d.quantity || d.qty, 10) || 1);
+        const unit = d.price != null && d.price !== '' ? parseFloat(String(d.price).replace(/,/g, '')) : NaN;
+        return {
+          name: d.name || '',
+          price: Number.isFinite(unit) ? String(Math.round(unit * quantity * 100) / 100) : '',
+          quantity: '1'
+        };
+      }).slice(0, 10);
     }
     if (initialData && initialData.dish) {
       return [{
@@ -2209,8 +2216,7 @@ const DiningForm = ({
       if (raw === '') return;
       const n = parseFloat(raw);
       if (!isNaN(n) && n >= 0) {
-        const quantity = Math.max(1, parseInt(d.quantity, 10) || 1);
-        sum += n * quantity;
+        sum += n;
         any = true;
       }
     });
@@ -2325,7 +2331,7 @@ const DiningForm = ({
     const cleanedDishes = dishes.map(d => ({
       name: (d.name || '').trim(),
       price: d.price === '' || d.price == null ? null : parseFloat(String(d.price).replace(/,/g, '')) || null,
-      quantity: Math.max(1, parseInt(d.quantity, 10) || 1)
+      quantity: 1
     })).filter(d => d.name);
     if (isNaN(amountNum) || amountNum <= 0) {
       const s = sumDishPrices(dishes);
@@ -2506,22 +2512,12 @@ const DiningForm = ({
     placeholder: `第 ${idx + 1} 道菜名`,
     className: "flex-1 min-w-0 px-2 py-1.5 text-sm border border-zinc-300 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800"
   }), React.createElement("input", {
-    type: "number",
-    min: "1",
-    step: "1",
-    inputMode: "numeric",
-    value: d.quantity || '1',
-    onChange: e => updateDish(idx, 'quantity', e.target.value),
-    placeholder: "\u6578\u91CF",
-    "aria-label": `第 ${idx + 1} 道菜數量`,
-    className: "w-14 px-1.5 py-1.5 text-sm border border-zinc-300 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-center"
-  }), React.createElement("input", {
     type: "text",
     inputMode: "decimal",
     value: d.price,
     onChange: e => updateDish(idx, 'price', e.target.value),
     placeholder: "\u50F9\u9322",
-    className: "w-20 px-2 py-1.5 text-sm border border-zinc-300 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 font-mono"
+    className: "w-16 px-1.5 py-1.5 text-sm border border-zinc-300 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 font-mono text-right"
   }), React.createElement("button", {
     type: "button",
     onClick: () => removeDish(idx),
@@ -2529,7 +2525,7 @@ const DiningForm = ({
     title: "\u79FB\u9664"
   }, "\u2715"))), React.createElement("p", {
     className: "text-[11px] text-zinc-500"
-  }, "\u6578\u91CF \xD7 \u50F9\u9322\u6703\u81EA\u52D5\u52A0\u7E3D\u5230\u4E0B\u65B9\u7E3D\u91D1\u984D", autoSum != null ? `（目前合計 ${autoSum}）` : '')), React.createElement("div", null, React.createElement("label", {
+  }, "各道菜價錢會自動加總到下方總金額", autoSum != null ? `（目前合計 ${autoSum}）` : '')), React.createElement("div", null, React.createElement("label", {
     className: "block text-sm font-medium mb-1"
   }, "\u7E3D\u91D1\u984D"), React.createElement("div", {
     className: "flex gap-2"
