@@ -1184,6 +1184,20 @@ const PhotoLightbox = ({
   }))))));
 };
 const RECEIPT_OCR_API_URL = 'https://receipt-ocr-api-933913059638.asia-southeast1.run.app/scan';
+// ===== 收據辨識設定（可自行調整）=====
+// OCR 請求最長等待時間（毫秒）。Cloud Run 冷啟動（第一次）要較長時間，所以放寬到 120 秒
+const RECEIPT_OCR_TIMEOUT_MS = 120000;
+// 等待超過這個時間，會提示「伺服器啟動中」（毫秒）
+const RECEIPT_OCR_SLOW_HINT_MS = 8000;
+// 菜式庫檔案：放在 index.html 同一個資料夾；讀不到才用下面的 Google Sheet，再不行就用內置版本
+const RECEIPT_DISH_DB_FILE = 'dish_db.csv';
+const RECEIPT_DISH_DB_SHEET_ID = '1E01GQqN_OsL7O2pJzgy6m6ey-7P0VfDqHziq1DA02cQ';
+// 不想用 Google Sheet 後備就改成 ''
+const RECEIPT_DISH_DB_SHEET_URL = RECEIPT_DISH_DB_SHEET_ID ? 'https://docs.google.com/spreadsheets/d/' + RECEIPT_DISH_DB_SHEET_ID + '/gviz/tq?tqx=out:csv' : '';
+// 「核心關鍵字」要命中幾多比例（以組計：逗號分隔的每一組算一項）先當作配對成功。0.7 = 70%
+const RECEIPT_KEYWORD_MATCH_RATIO = 0.7;
+// 命中的關鍵字字數要佔菜名多少以上（避免「叉燒皇」被當成「叉燒飯」）。0.5 = 50%
+const RECEIPT_KEYWORD_NAME_COVERAGE = 0.5;
 const RECEIPT_TRADITIONAL_PHRASES = {
   '餐厅': '餐廳',
   '饮料': '飲料',
@@ -1571,9 +1585,7 @@ function receiptNameMatch(rawName, dictionary, minCoverage = 0) {
 }
 // ===== 常用菜式庫（Google Sheet「常用菜式庫 keyword」）=====
 // 欄位：Dish_ID ¦ 標準菜式名稱(繁體) ¦ OCR 常見錯誤/變體 ¦ 核心關鍵字(逗號=同時需要, |=或) ¦ 排除關鍵字 ¦ 英文縮寫/POS簡稱
-const RECEIPT_DISH_DB_SEED = [["HK001","乾炒牛河","干炒牛河,乾炒牛何,乾炒牛可,乾少牛河,干少牛河","牛河","濕炒,湯","BEEF HO FAN,DRY FRIED BEEF"],["HK002","濕炒牛河","湿炒牛河,濕炒牛何,菜遠牛河,菜远牛河","牛河,濕炒|菜遠","乾炒","WET BEEF HO"],["HK003","星洲炒米","星州炒米,星洲少米,星州少米,星洲炒米粉","星洲|星州,米","湯","SINGAPORE VERMICELLI,SP RICE"],["HK004","揚州炒飯","扬州炒饭,楊州炒飯,揚州少飯,楊州少飯","揚州|楊州,飯","","YANGZHOU FRIED RICE,YZ RICE"],["HK005","福建炒飯","福建炒饭,福建少飯,福健炒飯","福建|福健,飯","","FUKIEN FRIED RICE,FK RICE"],["HK006","焗豬扒飯","局豬扒飯,焗猪扒饭,焗豬排飯,鲜茄焗豬扒飯,鮮茄焗豬扒飯","焗,豬扒|猪扒|豬排","","BAKED PORK CHOP RICE"],["HK007","沙嗲牛肉麵","沙爹牛肉麵,沙嗲牛肉面,沙爹牛肉面,沙嗲牛麵,沙爹牛面","沙嗲|沙爹,牛","飯","SATAY BEEF NOODLE"],["HK008","餐蛋麵","餐蛋面,午餐肉煎蛋麵,餐肉蛋麵,餐蛋出前一丁","餐蛋|餐肉","飯,治","LUNCHEON MEAT EGG NOODLE"],["HK009","公司三文治","公司三文治,公司治,公司三明治,公司多士","公司,治|多士","","CLUB SANDWICH"],["HK010","西多士","西多,法蘭西多士,花生醬西多士,西多土","西多","","FRENCH TOAST"],["HK011","菠蘿油","波蘿油,菠萝油,波羅油,鮮油菠蘿包,鲜油菠萝包","菠蘿|波蘿|波羅,油","","PINEAPPLE BUN W/ BUTTER"],["HK012","蛋撻","蛋挞,酥皮蛋撻,牛油蛋撻,蛋塔","蛋撻|蛋挞|蛋塔","","EGG TART"],["HK013","瑞士雞翼","瑞士鸡翼,瑞士雞亦,瑞士雞翅","瑞士,雞翼|鸡翼|雞亦","","SWISS CHICKEN WINGS"],["HK014","粟米肉粒飯","粟米斑塊飯,玉米肉粒飯,粟米肉立飯,粟米肉粒饭","粟米|玉米,肉粒|肉立","斑塊","CORN MINCED PORK RICE"],["HK015","吉列豬扒飯","吉列猪扒饭,吉列豬排飯,吉列豬扒","吉列,豬扒|猪扒|豬排","","CUTLET PORK CHOP"],["HK016","港式奶茶","絲襪奶茶,丝袜奶茶,熱奶茶,凍奶茶,热奶茶,冻奶茶,香滑奶茶","奶茶","珍珠,台式,抹茶","HK MILK TEA,MILK TEA"],["HK017","鴛鴦","鸳鸯,熱鴛鴦,凍鴛鴦,咖啡奶茶","鴛鴦|鸳鸯","火鍋","YUANYANG,COFFEE TEA"],["HK018","凍檸茶","冻柠茶,凍檸檬茶,熱檸茶,热柠茶,檸檬茶,柠茶","檸茶|柠茶|檸檬茶","樽裝","ICED LEMON TEA,LEMON TEA"],["HK019","凍檸水","冻柠水,凍檸檬水,熱檸水,檸檬水,柠水","檸水|柠水|檸檬水","","ICED LEMON WATER"],["HK020","阿華田","阿华田,熱阿華田,凍阿華田,華田","華田|华田","","OVALTINE"],["HK021","好立克","好立克,熱好立克,凍好立克","好立克","","HORLICKS"],["HK022","咸檸七","鹹檸七,咸柠七,鹹檸檬七喜,咸檸7","檸七|柠七|檸7","","SALTED LEMON 7UP"],["HK023","紅豆冰","红豆冰,紅豆氷,椰汁紅豆冰","紅豆冰|红豆冰","","RED BEAN ICE"],["HK024","叉燒飯","叉烧饭,蜜汁叉燒飯,半肥瘦叉燒飯,叉飯","叉燒|叉烧|叉飯","雙拼,三寶","CHAR SIU RICE,BBQ PORK RICE"],["HK025","燒肉飯","烧肉饭,脆皮燒肉飯,火肉飯","燒肉|烧肉|火肉","雙拼,三寶","ROAST PORK RICE"],["HK026","切雞飯","切鸡饭,白切雞飯,貴妃雞飯,贵妃鸡饭","切雞|切鸡|貴妃雞","雙拼,豉油雞","POACHED CHICKEN RICE"],["HK027","豉油雞飯","豉油鸡饭,油雞飯,油鸡饭,玫瑰豉油雞飯","豉油雞|豉油鸡|油雞","雙拼","SOY SAUCE CHICKEN RICE"],["HK028","燒鵝飯","烧鹅饭,深井燒鵝飯,燒鴨飯,烧鸭饭","燒鵝|烧鹅|燒鴨|烧鸭","雙拼","ROAST GOOSE RICE"],["HK029","燒味雙拼飯","烧味双拼饭,雙拼飯,双拼饭,叉雞飯,叉燒燒肉飯,切雞燒肉飯","雙拼|双拼|叉雞|叉燒燒肉","三寶,四寶","DOUBLE COMBO BBQ RICE"],["HK030","四寶飯","四宝饭,三寶飯,三宝饭","四寶|四宝|三寶|三宝","","FOUR TREASURES RICE"],["HK031","鮮蝦雲吞麵","鲜虾云吞面,雲吞麵,云吞面,細蓉,细蓉,鮮蝦雲吞面","雲吞|云吞|細蓉","撈,水餃","WONTON NOODLE"],["HK032","水餃麵","水饺面,鮮蝦水餃麵,鲜虾水饺面","水餃|水饺","撈,雲吞","DUMPLING NOODLE"],["HK033","牛腩麵","牛腩面,柱侯牛腩麵,清湯牛腩麵,牛腩河,牛腩米","牛腩","撈,飯","BEEF BRISKET NOODLE"],["HK034","魚蛋粉","鱼蛋粉,魚蛋河,魚蛋米,魚片頭河,鱼蛋河","魚蛋|鱼蛋|魚片頭","咖喱,小食","FISH BALL NOODLE"],["HK035","蝦子撈麵","虾子捞面,蝦籽撈麵,蝦子撈面","蝦子|蝦籽|虾子,撈","","SHRIMP ROE LO MEI"],["HK036","及第粥","及第粥,狀元及第粥,状元及第粥","及第","","SAMPAN CONGEE / JIDI CONGEE"],["HK037","皮蛋瘦肉粥","皮蛋瘦肉粥,皮蛋瘦肉周","皮蛋,瘦肉","","PRESERVED EGG PORK CONGEE"],["HK038","艇仔粥","艇仔粥,荔灣艇仔粥,荔湾艇仔粥","艇仔","","BOAT CONGEE"],["HK039","炸兩","炸两,炸兩腸粉,炸两肠粉","炸兩|炸两","","ZHA LIANG"],["HK040","蝦餃皇","虾饺皇,筍尖鮮蝦餃,水晶蝦餃,蝦餃,虾饺","蝦餃|虾饺","","HAR GOW,SHRIMP DUMPLING"],["HK041","蟹籽燒賣皇","蟹籽烧卖皇,乾蒸燒賣,燒賣,烧卖,魚肉燒賣","燒賣|烧卖","","SIU MAI,PORK DUMPLING"],["HK042","蜜汁叉燒包","蜜汁叉烧包,叉燒包,叉烧包","叉燒包|叉烧包","餐包","CHAR SIU BAO"],["HK043","鮮蝦腸粉","鲜虾肠粉,蝦腸,虾肠,布拉鮮蝦腸","蝦腸|虾肠|鮮蝦腸","炸兩,牛肉","SHRIMP RICE ROLL"],["HK044","叉燒腸粉","叉烧肠粉,蜜汁叉燒腸,叉腸,叉肠","叉燒腸|叉烧肠|叉腸","","BBQ PORK RICE ROLL"],["HK045","牛肉腸粉","牛肉肠粉,香茜牛肉腸,牛腸,牛肠","牛肉腸|牛肉肠|牛腸","","BEEF RICE ROLL"],["HK046","鼓汁蒸鳳爪","豉汁蒸鳳爪,豉汁蒸凤爪,醬皇蒸鳳爪,鳳爪,凤爪","鳳爪|凤爪","白雲","CHICKEN FEET"],["HK047","豉汁蒸排骨","豉汁蒸排骨,蒜香蒸排骨,蒸排骨","蒸排骨","","STEAMED SPARE RIBS"],["HK048","香煎蘿蔔糕","香煎萝卜糕,蘿蔔糕,萝卜糕,臘味蘿蔔糕","蘿蔔糕|萝卜糕","","TURNIP CAKE"],["HK049","鮮蝦腐皮卷","鲜虾腐皮卷,腐皮卷,炸腐皮卷","腐皮卷","","BEAN CURD SHEET ROLL"],["HK050","流沙奶皇包","流沙奶黄包,奶皇包,奶黄包,黃金流沙包","奶皇包|奶黄包|流沙包","","CUSTARD BUN"],["HK051","馬拉糕","马拉糕,古法馬拉糕,香滑馬拉糕","馬拉糕|马拉糕","","MA LAI GO,SPONGE CAKE"],["HK052","山竹牛肉球","山竹牛肉球,牛肉球,陳皮牛肉球","牛肉球","","STEAMED BEEF BALL"],["HK053","咖喱魚蛋","咖哩魚蛋,咖喱鱼蛋,咖哩鱼蛋,辣魚蛋","咖喱|咖哩,魚蛋|鱼蛋","粉,麵,河","CURRY FISH BALLS"],["HK054","煎釀三寶","煎酿三宝,釀三寶,酿三宝","釀三寶|酿三宝","","STUFFED THREE TREASURES"],["HK055","雞蛋仔","鸡蛋仔,原味雞蛋仔,格仔餅","雞蛋仔|鸡蛋仔","","EGG WAFFLE"],["HK056","碗仔翅","碗仔翅,生菜魚肉","碗仔翅","","IMITATION SHARK FIN SOUP"],["HK057","臘味煲仔飯","腊味煲仔饭,臘腸排骨煲仔飯,煲仔飯","臘味|腊味,煲仔飯|煲仔饭","","CLAYPOT RICE W/ PRESERVED MEAT"],["HK058","窩蛋牛肉煲仔飯","窝蛋牛肉煲仔饭,窩蛋免治牛肉飯","窩蛋|窝蛋,牛肉,煲仔","","CLAYPOT MINCED BEEF RICE"],["HK059","椒鹽鮮魷","椒盐鲜鱿,椒鹽魷魚,椒鹽九肚魚","椒鹽|椒盐,鮮魷|鲜鱿|魷魚","","SALT & PEPPER SQUID"],["HK060","避風塘炒蟹","避风塘炒蟹,避風塘肉蟹","避風塘|避风塘,蟹","","TYPHOON SHELTER CRAB"],["HK061","咕嚕肉","咕噜肉,菠蘿咕嚕肉,古老肉,甜酸肉","咕嚕肉|咕噜肉|古老肉","","SWEET & SOUR PORK"],["HK062","小炒王","小炒王,大排檔小炒王,大牌檔小炒王","小炒王","","STIR-FRY KING"],["HK063","啫啫雞煲","啫啫鸡煲,啫啫滑雞煲,沙薑雞煲","啫啫,雞|鸡","","SIZZLING CHICKEN POT"],["HK064","梅菜扣肉煲","梅菜扣肉煲,梅菜扣肉","梅菜扣肉","","BRAISED PORK W/ PRESERVED VEG"],["HK065","楊枝甘露","杨枝甘露,芒果楊枝甘露","楊枝甘露|杨枝甘露","","MANGO POMELO SAGO"],["HK066","芝麻糊","黑芝麻糊,生磨芝麻糊","芝麻糊","","BLACK SESAME SOUP"],["HK067","合桃露","核桃露,生磨合桃露,合桃糊","合桃露|核桃露|合桃糊","","WALNUT SOUP"],["HK068","芒果班戟","芒果班戟,芒果班战,芒果千層","芒果,班戟|班战","","MANGO PANCAKE"],["JP001","豚骨拉麵","豚骨拉面,豚骨麵,白湯拉麵,九州豚骨拉麵","豚骨,拉麵|拉面","沾麵","TONKOTSU RAMEN"],["JP002","醬油拉麵","酱油拉面,醬油麵,中華蕎麥麵,醬油拉麵","醬油|酱油,拉麵|拉面","沾麵","SHOYU RAMEN"],["JP003","味噌拉麵","味噌拉面,味增拉麵,味增拉面,札幌味噌拉麵","味噌|味增,拉麵|拉面","沾麵","MISO RAMEN"],["JP004","鹽味拉麵","盐味拉面,塩味拉麵,清湯鹽味拉麵,鹽拉麵","鹽味|盐味|塩味,拉麵|拉面","沾麵","SHIO RAMEN"],["JP005","雞白湯拉麵","鸡白汤拉面,濃郁雞白湯拉麵,雞湯拉麵","雞白湯|鸡白汤,拉麵|拉面","沾麵","TORI PAITAN RAMEN"],["JP006","辛辣拉麵","辛辣拉面,地獄拉麵,辣味拉麵,担担麵,擔擔麵","辛辣|地獄|擔擔|担担,拉麵|拉面|麵|面","","SPICY RAMEN,TANTANMEN"],["JP007","魚介沾麵","鱼介沾面,沾麵,沾面,濃厚沾麵,魚介拉麵","沾麵|沾面|魚介","","TSUKEMEN,FISH DIPPING NOODLE"],["JP008","炒拉麵","炒拉面,日式炒麵,日式炒面,鐵板炒麵","炒,拉麵|拉面|麵|面","烏冬,蕎麥,金邊粉","YAKISOBA,FRIED NOODLES"],["JP009","讚岐烏冬","赞岐乌冬,烏冬,乌冬,手打烏冬,冷烏冬","烏冬|乌冬","蕎麥,拉麵","SANUKI UDON,UDON"],["JP010","咖喱烏冬","咖哩乌冬,咖喱乌冬,咖哩烏冬,日式咖喱烏冬","咖喱|咖哩,烏冬|乌冬","","CURRY UDON"],["JP011","牛肉烏冬","牛肉乌冬,肥牛烏冬,肥牛乌冬","牛肉|肥牛,烏冬|乌冬","","BEEF UDON"],["JP012","天婦羅烏冬","天妇罗乌冬,炸蝦烏冬,天婦羅湯烏冬","天婦羅|天妇罗,烏冬|乌冬","","TEMPURA UDON"],["JP013","冷蕎麥麵","冷荞麦面,蕎麥麵,荞麦面,笊籬蕎麥麵,ZARU SOBA","蕎麥|荞麦|SOBA","烏冬","ZARU SOBA,COLD SOBA"],["JP014","天婦羅蕎麥麵","天妇罗荞麦面,炸蝦蕎麥麵","天婦羅|天妇罗,蕎麥|荞麦","","TEMPURA SOBA"],["JP015","牛肉丼","牛丼,肥牛丼,吉野家牛丼,牛肉飯,蔥玉牛丼","牛丼|牛肉丼","親子,豬扒,鰻魚,三文魚","GYUDON,BEEF BOWL"],["JP016","親子丼","亲子丼,雞肉滑蛋丼,鸡肉滑蛋丼,滑蛋雞丼","親子丼|亲子丼","","OYAKODON,CHICKEN EGG BOWL"],["JP017","吉列豬扒丼","吉列猪扒丼,豬排丼,猪排丼,滑蛋吉列豬扒丼","豬扒丼|猪扒丼|豬排丼|猪排丼","","KATSU DON,PORK CUTLET BOWL"],["JP018","鰻魚丼","鳗鱼丼,蒲燒鰻魚飯,鳗鱼饭,鰻魚飯,鰻重","鰻魚|鳗鱼|鰻重,丼|飯","","UNAGI DON,EEL BOWL"],["JP019","海鮮丼","海鲜丼,雜錦海鮮丼,杂锦海鲜丼,漁夫丼","海鮮丼|海鲜丼","","KAISENDON,SEAFOOD BOWL"],["JP020","三文魚親子丼","三文鱼亲子丼,鮭魚親子丼,三文魚魚籽丼","三文魚|三文鱼|鮭魚,親子丼|亲子丼|魚籽","","SALMON IKURA DON"],["JP021","燒牛肉丼","烧牛肉丼,炙燒牛肉丼,安格斯牛肉丼,烤牛肉飯","燒牛肉|烧牛肉|炙燒牛肉|烤牛肉,丼|飯","","ROAST BEEF DON"],["JP022","豚肉生薑燒丼","豚肉生姜烧丼,生薑燒肉丼,生姜燒豚肉飯,薑汁豬肉飯","生薑|生姜|薑汁,丼|飯","","GINGER PORK DON"],["JP023","天婦羅丼","天妇罗丼,天丼,炸蝦天婦羅丼","天丼|天婦羅丼|天妇罗丼","","TENDON,TEMPURA BOWL"],["JP024","日式炒飯","日式炒饭,蒜香炒飯,三文魚炒飯,蟹肉炒飯","炒飯|炒饭","揚州,福建,菠蘿,泡菜","JAPANESE FRIED RICE,GARLIC RICE"],["JP025","蛋包飯","蛋包饭,日式蛋包飯,吉列蛋包飯,流心蛋包飯","蛋包飯|蛋包饭","","OMURICE,OMELETTE RICE"],["JP026","日式咖喱飯","日式咖喱饭,日式咖哩飯,咖喱豬扒飯,咖喱雞扒飯","日式,咖喱|咖哩","泰式,印度","JAPANESE CURRY RICE"],["JP027","吉列豬扒咖喱飯","吉列猪扒咖喱饭,豬排咖喱飯,炸豬扒咖喱飯","豬扒|猪扒|豬排,咖喱|咖哩","烏冬,泰式","KATSU CURRY RICE"],["JP028","三文魚刺身","三文鱼刺身,鮭魚刺身,鲑鱼刺身,厚切三文魚","三文魚|三文鱼|鮭魚|鲑鱼,刺身","壽司,丼","SALMON SASHIMI"],["JP029","吞拿魚刺身","吞拿鱼刺身,鮪魚刺身,鲔鱼刺身,赤身刺身","吞拿|鲔鱼,刺身","壽司","TUNA SASHIMI,MAGURO SASHIMI"],["JP030","大拖羅刺身","大拖罗刺身,中拖羅,中拖罗,藍鰭吞拿魚腩","拖羅|拖罗|魚腩","","OTORO,CHUTORO"],["JP031","甜蝦刺身","甜虾刺身,牡丹蝦,牡丹虾,赤蝦刺身","甜蝦|甜虾|牡丹蝦|赤蝦,刺身","","SWEET SHRIMP SASHIMI,AMA EBI"]];
-const RECEIPT_DISH_DB_SHEET_ID = '1E01GQqN_OsL7O2pJzgy6m6ey-7P0VfDqHziq1DA02cQ';
-const RECEIPT_DISH_DB_URL = 'https://docs.google.com/spreadsheets/d/' + RECEIPT_DISH_DB_SHEET_ID + '/gviz/tq?tqx=out:csv';
+const RECEIPT_DISH_DB_SEED = [["HK001","乾炒牛河","干炒牛河,乾炒牛何,乾炒牛可,乾少牛河,干少牛河","牛河","濕炒,湯","BEEF HO FAN,DRY FRIED BEEF"],["HK002","濕炒牛河","湿炒牛河,濕炒牛何,菜遠牛河,菜远牛河","牛河,濕炒|菜遠","乾炒","WET BEEF HO"],["HK003","星洲炒米","星州炒米,星洲少米,星州少米,星洲炒米粉","星洲|星州,米","湯","SINGAPORE VERMICELLI,SP RICE"],["HK004","揚州炒飯","扬州炒饭,楊州炒飯,揚州少飯,楊州少飯","揚州|楊州,飯","","YANGZHOU FRIED RICE,YZ RICE"],["HK005","福建炒飯","福建炒饭,福建少飯,福健炒飯","福建|福健,飯","","FUKIEN FRIED RICE,FK RICE"],["HK006","焗豬扒飯","局豬扒飯,焗猪扒饭,焗豬排飯,鲜茄焗豬扒飯,鮮茄焗豬扒飯","焗,豬扒|猪扒|豬排","","BAKED PORK CHOP RICE"],["HK007","沙嗲牛肉麵","沙爹牛肉麵,沙嗲牛肉面,沙爹牛肉面,沙嗲牛麵,沙爹牛面","沙嗲|沙爹,牛","飯","SATAY BEEF NOODLE"],["HK008","餐蛋麵","餐蛋面,午餐肉煎蛋麵,餐肉蛋麵,餐蛋出前一丁","餐蛋|餐肉","飯,治","LUNCHEON MEAT EGG NOODLE"],["HK009","公司三文治","公司三文治,公司治,公司三明治,公司多士","公司,治|多士","","CLUB SANDWICH"],["HK010","西多士","西多,法蘭西多士,花生醬西多士,西多土","西多","","FRENCH TOAST"],["HK011","菠蘿油","波蘿油,菠萝油,波羅油,鮮油菠蘿包,鲜油菠萝包","菠蘿|波蘿|波羅,油","","PINEAPPLE BUN W/ BUTTER"],["HK012","蛋撻","蛋挞,酥皮蛋撻,牛油蛋撻,蛋塔","蛋撻|蛋挞|蛋塔","","EGG TART"],["HK013","瑞士雞翼","瑞士鸡翼,瑞士雞亦,瑞士雞翅","瑞士,雞翼|鸡翼|雞亦","","SWISS CHICKEN WINGS"],["HK014","粟米肉粒飯","粟米斑塊飯,玉米肉粒飯,粟米肉立飯,粟米肉粒饭","粟米|玉米,肉粒|肉立","斑塊","CORN MINCED PORK RICE"],["HK015","吉列豬扒飯","吉列猪扒饭,吉列豬排飯,吉列豬扒","吉列,豬扒|猪扒|豬排","","CUTLET PORK CHOP"],["HK016","港式奶茶","絲襪奶茶,丝袜奶茶,熱奶茶,凍奶茶,热奶茶,冻奶茶,香滑奶茶","奶茶","珍珠,台式,抹茶","HK MILK TEA,MILK TEA"],["HK017","鴛鴦","鸳鸯,熱鴛鴦,凍鴛鴦,咖啡奶茶","鴛鴦|鸳鸯","火鍋","YUANYANG,COFFEE TEA"],["HK018","凍檸茶","冻柠茶,凍檸檬茶,熱檸茶,热柠茶,檸檬茶,柠茶","檸茶|柠茶|檸檬茶","樽裝","ICED LEMON TEA,LEMON TEA"],["HK019","凍檸水","冻柠水,凍檸檬水,熱檸水,檸檬水,柠水","檸水|柠水|檸檬水","","ICED LEMON WATER"],["HK020","阿華田","阿华田,熱阿華田,凍阿華田,華田","華田|华田","","OVALTINE"],["HK021","好立克","好立克,熱好立克,凍好立克","好立克","","HORLICKS"],["HK022","咸檸七","鹹檸七,咸柠七,鹹檸檬七喜,咸檸7","檸七|柠七|檸7","","SALTED LEMON 7UP"],["HK023","紅豆冰","红豆冰,紅豆氷,椰汁紅豆冰","紅豆冰|红豆冰","","RED BEAN ICE"],["HK024","叉燒飯","叉烧饭,蜜汁叉燒飯,半肥瘦叉燒飯,叉飯","叉燒|叉烧|叉飯","雙拼,三寶","CHAR SIU RICE,BBQ PORK RICE"],["HK025","燒肉飯","烧肉饭,脆皮燒肉飯,火肉飯","燒肉|烧肉|火肉","雙拼,三寶","ROAST PORK RICE"],["HK026","切雞飯","切鸡饭,白切雞飯,貴妃雞飯,贵妃鸡饭","切雞|切鸡|貴妃雞","雙拼,豉油雞","POACHED CHICKEN RICE"],["HK027","豉油雞飯","豉油鸡饭,油雞飯,油鸡饭,玫瑰豉油雞飯","豉油雞|豉油鸡|油雞","雙拼","SOY SAUCE CHICKEN RICE"],["HK028","燒鵝飯","烧鹅饭,深井燒鵝飯,燒鴨飯,烧鸭饭","燒鵝|烧鹅|燒鴨|烧鸭","雙拼","ROAST GOOSE RICE"],["HK029","燒味雙拼飯","烧味双拼饭,雙拼飯,双拼饭,叉雞飯,叉燒燒肉飯,切雞燒肉飯","雙拼|双拼|叉雞|叉燒燒肉","三寶,四寶","DOUBLE COMBO BBQ RICE"],["HK030","四寶飯","四宝饭,三寶飯,三宝饭","四寶|四宝|三寶|三宝","","FOUR TREASURES RICE"],["HK031","鮮蝦雲吞麵","鲜虾云吞面,雲吞麵,云吞面,細蓉,细蓉,鮮蝦雲吞面","雲吞|云吞|細蓉","撈,水餃","WONTON NOODLE"],["HK032","水餃麵","水饺面,鮮蝦水餃麵,鲜虾水饺面","水餃|水饺","撈,雲吞","DUMPLING NOODLE"],["HK033","牛腩麵","牛腩面,柱侯牛腩麵,清湯牛腩麵,牛腩河,牛腩米","牛腩","撈,飯","BEEF BRISKET NOODLE"],["HK034","魚蛋粉","鱼蛋粉,魚蛋河,魚蛋米,魚片頭河,鱼蛋河","魚蛋|鱼蛋|魚片頭","咖喱,小食","FISH BALL NOODLE"],["HK035","蝦子撈麵","虾子捞面,蝦籽撈麵,蝦子撈面","蝦子|蝦籽|虾子,撈","","SHRIMP ROE LO MEI"],["HK036","及第粥","及第粥,狀元及第粥,状元及第粥","及第","","SAMPAN CONGEE / JIDI CONGEE"],["HK037","皮蛋瘦肉粥","皮蛋瘦肉粥,皮蛋瘦肉周","皮蛋,瘦肉","","PRESERVED EGG PORK CONGEE"],["HK038","艇仔粥","艇仔粥,荔灣艇仔粥,荔湾艇仔粥","艇仔","","BOAT CONGEE"],["HK039","炸兩","炸两,炸兩腸粉,炸两肠粉","炸兩|炸两","","ZHA LIANG"],["HK040","蝦餃皇","虾饺皇,筍尖鮮蝦餃,水晶蝦餃,蝦餃,虾饺","蝦餃|虾饺","","HAR GOW,SHRIMP DUMPLING"],["HK041","蟹籽燒賣皇","蟹籽烧卖皇,乾蒸燒賣,燒賣,烧卖,魚肉燒賣","燒賣|烧卖","","SIU MAI,PORK DUMPLING"],["HK042","蜜汁叉燒包","蜜汁叉烧包,叉燒包,叉烧包","叉燒包|叉烧包","餐包","CHAR SIU BAO"],["HK043","鮮蝦腸粉","鲜虾肠粉,蝦腸,虾肠,布拉鮮蝦腸","蝦腸|虾肠|鮮蝦腸","炸兩,牛肉","SHRIMP RICE ROLL"],["HK044","叉燒腸粉","叉烧肠粉,蜜汁叉燒腸,叉腸,叉肠","叉燒腸|叉烧肠|叉腸","","BBQ PORK RICE ROLL"],["HK045","牛肉腸粉","牛肉肠粉,香茜牛肉腸,牛腸,牛肠","牛肉腸|牛肉肠|牛腸","","BEEF RICE ROLL"],["HK046","豉汁蒸鳳爪","豉汁蒸鳳爪,豉汁蒸凤爪,醬皇蒸鳳爪,鳳爪,凤爪","鳳爪|凤爪","白雲","CHICKEN FEET"],["HK047","豉汁蒸排骨","豉汁蒸排骨,蒜香蒸排骨,蒸排骨","蒸排骨","","STEAMED SPARE RIBS"],["HK048","香煎蘿蔔糕","香煎萝卜糕,蘿蔔糕,萝卜糕,臘味蘿蔔糕","蘿蔔糕|萝卜糕","","TURNIP CAKE"],["HK049","鮮蝦腐皮卷","鲜虾腐皮卷,腐皮卷,炸腐皮卷","腐皮卷","","BEAN CURD SHEET ROLL"],["HK050","流沙奶皇包","流沙奶黄包,奶皇包,奶黄包,黃金流沙包","奶皇包|奶黄包|流沙包","","CUSTARD BUN"],["HK051","馬拉糕","马拉糕,古法馬拉糕,香滑馬拉糕","馬拉糕|马拉糕","","MA LAI GO,SPONGE CAKE"],["HK052","山竹牛肉球","山竹牛肉球,牛肉球,陳皮牛肉球","牛肉球","","STEAMED BEEF BALL"],["HK053","咖喱魚蛋","咖哩魚蛋,咖喱鱼蛋,咖哩鱼蛋,辣魚蛋","咖喱|咖哩,魚蛋|鱼蛋","粉,麵,河","CURRY FISH BALLS"],["HK054","煎釀三寶","煎酿三宝,釀三寶,酿三宝","釀三寶|酿三宝","","STUFFED THREE TREASURES"],["HK055","雞蛋仔","鸡蛋仔,原味雞蛋仔,格仔餅","雞蛋仔|鸡蛋仔","","EGG WAFFLE"],["HK056","碗仔翅","碗仔翅,生菜魚肉","碗仔翅","","IMITATION SHARK FIN SOUP"],["HK057","臘味煲仔飯","腊味煲仔饭,臘腸排骨煲仔飯,煲仔飯","臘味|腊味,煲仔飯|煲仔饭","","CLAYPOT RICE W/ PRESERVED MEAT"],["HK058","窩蛋牛肉煲仔飯","窝蛋牛肉煲仔饭,窩蛋免治牛肉飯","窩蛋|窝蛋,牛肉,煲仔","","CLAYPOT MINCED BEEF RICE"],["HK059","椒鹽鮮魷","椒盐鲜鱿,椒鹽魷魚,椒鹽九肚魚","椒鹽|椒盐,鮮魷|鲜鱿|魷魚","","SALT & PEPPER SQUID"],["HK060","避風塘炒蟹","避风塘炒蟹,避風塘肉蟹","避風塘|避风塘,蟹","","TYPHOON SHELTER CRAB"],["HK061","咕嚕肉","咕噜肉,菠蘿咕嚕肉,古老肉,甜酸肉","咕嚕肉|咕噜肉|古老肉","","SWEET & SOUR PORK"],["HK062","小炒王","小炒王,大排檔小炒王,大牌檔小炒王","小炒王","","STIR-FRY KING"],["HK063","啫啫雞煲","啫啫鸡煲,啫啫滑雞煲,沙薑雞煲","啫啫,雞|鸡","","SIZZLING CHICKEN POT"],["HK064","梅菜扣肉煲","梅菜扣肉煲,梅菜扣肉","梅菜扣肉","","BRAISED PORK W/ PRESERVED VEG"],["HK065","楊枝甘露","杨枝甘露,芒果楊枝甘露","楊枝甘露|杨枝甘露","","MANGO POMELO SAGO"],["HK066","芝麻糊","黑芝麻糊,生磨芝麻糊","芝麻糊","","BLACK SESAME SOUP"],["HK067","合桃露","核桃露,生磨合桃露,合桃糊","合桃露|核桃露|合桃糊","","WALNUT SOUP"],["HK068","芒果班戟","芒果班戟,芒果班战,芒果千層","芒果,班戟|班战","","MANGO PANCAKE"],["JP001","豚骨拉麵","豚骨拉面,豚骨麵,白湯拉麵,九州豚骨拉麵","豚骨,拉麵|拉面","沾麵","TONKOTSU RAMEN"],["JP002","醬油拉麵","酱油拉面,醬油麵,中華蕎麥麵,醬油拉麵","醬油|酱油,拉麵|拉面","沾麵","SHOYU RAMEN"],["JP003","味噌拉麵","味噌拉面,味增拉麵,味增拉面,札幌味噌拉麵","味噌|味增,拉麵|拉面","沾麵","MISO RAMEN"],["JP004","鹽味拉麵","盐味拉面,塩味拉麵,清湯鹽味拉麵,鹽拉麵","鹽味|盐味|塩味,拉麵|拉面","沾麵","SHIO RAMEN"],["JP005","雞白湯拉麵","鸡白汤拉面,濃郁雞白湯拉麵,雞湯拉麵","雞白湯|鸡白汤,拉麵|拉面","沾麵","TORI PAITAN RAMEN"],["JP006","辛辣拉麵","辛辣拉面,地獄拉麵,辣味拉麵,担担麵,擔擔麵","辛辣|地獄|擔擔|担担,拉麵|拉面|麵|面","","SPICY RAMEN,TANTANMEN"],["JP007","魚介沾麵","鱼介沾面,沾麵,沾面,濃厚沾麵,魚介拉麵","沾麵|沾面|魚介","","TSUKEMEN,FISH DIPPING NOODLE"],["JP008","炒拉麵","炒拉面,日式炒麵,日式炒面,鐵板炒麵","炒,拉麵|拉面|麵|面","烏冬,蕎麥,金邊粉","YAKISOBA,FRIED NOODLES"],["JP009","讚岐烏冬","赞岐乌冬,烏冬,乌冬,手打烏冬,冷烏冬","烏冬|乌冬","蕎麥,拉麵","SANUKI UDON,UDON"],["JP010","咖喱烏冬","咖哩乌冬,咖喱乌冬,咖哩烏冬,日式咖喱烏冬","咖喱|咖哩,烏冬|乌冬","","CURRY UDON"],["JP011","牛肉烏冬","牛肉乌冬,肥牛烏冬,肥牛乌冬","牛肉|肥牛,烏冬|乌冬","","BEEF UDON"],["JP012","天婦羅烏冬","天妇罗乌冬,炸蝦烏冬,天婦羅湯烏冬","天婦羅|天妇罗,烏冬|乌冬","","TEMPURA UDON"],["JP013","冷蕎麥麵","冷荞麦面,蕎麥麵,荞麦面,笊籬蕎麥麵,ZARU SOBA","蕎麥|荞麦|SOBA","烏冬","ZARU SOBA,COLD SOBA"],["JP014","天婦羅蕎麥麵","天妇罗荞麦面,炸蝦蕎麥麵","天婦羅|天妇罗,蕎麥|荞麦","","TEMPURA SOBA"],["JP015","牛肉丼","牛丼,肥牛丼,吉野家牛丼,牛肉飯,蔥玉牛丼","牛丼|牛肉丼","親子,豬扒,鰻魚,三文魚","GYUDON,BEEF BOWL"],["JP016","親子丼","亲子丼,雞肉滑蛋丼,鸡肉滑蛋丼,滑蛋雞丼","親子丼|亲子丼","","OYAKODON,CHICKEN EGG BOWL"],["JP017","吉列豬扒丼","吉列猪扒丼,豬排丼,猪排丼,滑蛋吉列豬扒丼","豬扒丼|猪扒丼|豬排丼|猪排丼","","KATSU DON,PORK CUTLET BOWL"],["JP018","鰻魚丼","鳗鱼丼,蒲燒鰻魚飯,鳗鱼饭,鰻魚飯,鰻重","鰻魚|鳗鱼|鰻重,丼|飯","","UNAGI DON,EEL BOWL"],["JP019","海鮮丼","海鲜丼,雜錦海鮮丼,杂锦海鲜丼,漁夫丼","海鮮丼|海鲜丼","","KAISENDON,SEAFOOD BOWL"],["JP020","三文魚親子丼","三文鱼亲子丼,鮭魚親子丼,三文魚魚籽丼","三文魚|三文鱼|鮭魚,親子丼|亲子丼|魚籽","","SALMON IKURA DON"],["JP021","燒牛肉丼","烧牛肉丼,炙燒牛肉丼,安格斯牛肉丼,烤牛肉飯","燒牛肉|烧牛肉|炙燒牛肉|烤牛肉,丼|飯","","ROAST BEEF DON"],["JP022","豚肉生薑燒丼","豚肉生姜烧丼,生薑燒肉丼,生姜燒豚肉飯,薑汁豬肉飯","生薑|生姜|薑汁,丼|飯","","GINGER PORK DON"],["JP023","天婦羅丼","天妇罗丼,天丼,炸蝦天婦羅丼","天丼|天婦羅丼|天妇罗丼","","TENDON,TEMPURA BOWL"],["JP024","日式炒飯","日式炒饭,蒜香炒飯,三文魚炒飯,蟹肉炒飯","炒飯|炒饭","揚州,福建,菠蘿,泡菜","JAPANESE FRIED RICE,GARLIC RICE"],["JP025","蛋包飯","蛋包饭,日式蛋包飯,吉列蛋包飯,流心蛋包飯","蛋包飯|蛋包饭","","OMURICE,OMELETTE RICE"],["JP026","日式咖喱飯","日式咖喱饭,日式咖哩飯,咖喱豬扒飯,咖喱雞扒飯","日式,咖喱|咖哩","泰式,印度","JAPANESE CURRY RICE"],["JP027","吉列豬扒咖喱飯","吉列猪扒咖喱饭,豬排咖喱飯,炸豬扒咖喱飯","豬扒|猪扒|豬排,咖喱|咖哩","烏冬,泰式","KATSU CURRY RICE"],["JP028","三文魚刺身","三文鱼刺身,鮭魚刺身,鲑鱼刺身,厚切三文魚","三文魚|三文鱼|鮭魚|鲑鱼,刺身","壽司,丼","SALMON SASHIMI"],["JP029","吞拿魚刺身","吞拿鱼刺身,鮪魚刺身,鲔鱼刺身,赤身刺身","吞拿|鲔鱼,刺身","壽司","TUNA SASHIMI,MAGURO SASHIMI"],["JP030","大拖羅刺身","大拖罗刺身,中拖羅,中拖罗,藍鰭吞拿魚腩","拖羅|拖罗|魚腩","","OTORO,CHUTORO"],["JP031","甜蝦刺身","甜虾刺身,牡丹蝦,牡丹虾,赤蝦刺身","甜蝦|甜虾|牡丹蝦|赤蝦,刺身","","SWEET SHRIMP SASHIMI,AMA EBI"]];
 const RECEIPT_DISH_DB_CACHE_KEY = 'receiptDishDbCache_v1';
 function receiptDishKey(text) {
   return receiptToTraditional(text).replace(/[（(\[［【][^）)\]］】]*[）)\]］】]/g, '').replace(/[\s.,，。、·•\-–—_\/\\|:：;；!！?？'"“”‘’~～*#@&＋+]/g, '').toUpperCase();
@@ -1588,7 +1600,7 @@ function compileReceiptDishDb(rows) {
     try {
       const id = String(row[0] || '').trim();
       const name = String(row[1] || '').trim();
-      if (!id || !name || /^dish_id$/i.test(id)) return;
+      if (!id || !name || /^dish_id$/i.test(id) || id.startsWith('#')) return;
       const nameKey = receiptDishKey(name);
       if (!nameKey) return;
       const variantKeys = Array.from(new Set(String(row[2] || '').split(/[,，、]/).map(receiptDishKey).filter(key => key.length >= 2 && key !== nameKey)));
@@ -1650,31 +1662,49 @@ function parseReceiptCsv(text) {
   return rows;
 }
 // 背景同步 Google Sheet；失敗（離線 / 被擋）就繼續用內置版本或上次快取，不影響辨識
-async function syncReceiptDishDb() {
+// 由網址讀取菜式庫 CSV，回傳資料列（失敗或格式不對回傳 null）
+async function fetchReceiptDishRows(url, bustCache) {
   let timer = null;
   try {
-    if (typeof fetch !== 'function') return false;
+    if (!url || typeof fetch !== 'function') return null;
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    if (controller) timer = setTimeout(() => controller.abort(), 8000);
-    const response = await fetch(RECEIPT_DISH_DB_URL, controller ? {
-      signal: controller.signal
-    } : undefined);
-    if (!response.ok) return false;
+    if (controller) timer = setTimeout(() => controller.abort(), 10000);
+    const target = bustCache ? url + (url.includes('?') ? '&' : '?') + 't=' + Date.now() : url;
+    const response = await fetch(target, {
+      cache: 'no-store',
+      ...(controller ? {
+        signal: controller.signal
+      } : {})
+    });
+    if (!response.ok) return null;
     const rows = parseReceiptCsv(await response.text());
-    if (!rows.length || !/dish_?id/i.test(String(rows[0][0] || ''))) return false;
+    if (!rows.length || !/dish_?id/i.test(String(rows[0][0] || ''))) return null;
     const data = rows.slice(1).filter(r => r[0] && r[1]).map(r => r.slice(0, 6));
-    const compiled = compileReceiptDishDb(data);
-    if (compiled.entries.length < 10) return false;
-    receiptDishDb = compiled;
-    try {
-      localStorage.setItem(RECEIPT_DISH_DB_CACHE_KEY, JSON.stringify(data));
-    } catch (error) {}
-    return true;
+    return compileReceiptDishDb(data).entries.length >= 1 ? data : null;
   } catch (error) {
-    return false;
+    return null;
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+// 讀取順序：dish_db.csv（同資料夾）→ Google Sheet → 上次快取 / 內置版本。失敗不影響辨識
+async function syncReceiptDishDb() {
+  for (const source of [{
+    url: RECEIPT_DISH_DB_FILE,
+    bust: true
+  }, {
+    url: RECEIPT_DISH_DB_SHEET_URL,
+    bust: false
+  }]) {
+    const data = await fetchReceiptDishRows(source.url, source.bust);
+    if (!data) continue;
+    receiptDishDb = compileReceiptDishDb(data);
+    try {
+      localStorage.setItem(RECEIPT_DISH_DB_CACHE_KEY, JSON.stringify(data));
+    } catch (error) {}
+    return source.url;
+  }
+  return null;
 }
 (function initReceiptDishDb() {
   try {
@@ -1733,13 +1763,16 @@ function receiptMatchDish(rawName) {
   entries.forEach(entry => {
     if (!entry.must.length || excluded(entry) || !entry.endings.has(lastChar)) return;
     let covered = 0;
+    let hitGroups = 0;
     for (const group of entry.must) {
       const hits = group.filter(key => core.includes(key));
-      if (!hits.length) return;
+      if (!hits.length) continue;
+      hitGroups++;
       covered += Math.max(...hits.map(key => key.length));
     }
-    if (covered / core.length < 0.5) return;
-    const score = covered + entry.must.length / 10;
+    if (!hitGroups || hitGroups / entry.must.length < RECEIPT_KEYWORD_MATCH_RATIO - 1e-9) return;
+    if (covered / core.length < RECEIPT_KEYWORD_NAME_COVERAGE) return;
+    const score = covered + hitGroups / 10;
     if (!best || score > best.score) best = {
       entry,
       score
@@ -2209,7 +2242,11 @@ const DiningForm = ({
       text: '正在辨識收據…'
     });
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 30000);
+    const timeoutId = setTimeout(() => controller.abort(), RECEIPT_OCR_TIMEOUT_MS);
+    const slowHintId = setTimeout(() => setReceiptOcrMessage({
+      type: 'info',
+      text: '辨識伺服器啟動中（首次使用較慢，最多等約 ' + Math.round(RECEIPT_OCR_TIMEOUT_MS / 1000) + ' 秒）…'
+    }), RECEIPT_OCR_SLOW_HINT_MS);
     try {
       const imageBlob = await compressImageToJpeg(file, 1600, 0.88);
       const formData = new FormData();
@@ -2261,13 +2298,14 @@ const DiningForm = ({
         text: '未能辨識餐廳或菜式，請檢查收據圖片後再試。'
       });
     } catch (error) {
-      const message = error && error.name === 'AbortError' ? '收據辨識逾時，請稍後再試。' : error && error.message || '收據辨識失敗，請檢查網絡後再試。';
+      const message = error && error.name === 'AbortError' ? '收據辨識逾時（超過 ' + Math.round(RECEIPT_OCR_TIMEOUT_MS / 1000) + ' 秒），請稍後再試。' : error && error.message || '收據辨識失敗，請檢查網絡後再試。';
       setReceiptOcrMessage({
         type: 'error',
         text: message
       });
     } finally {
       clearTimeout(timeoutId);
+      clearTimeout(slowHintId);
       setReceiptOcrLoading(false);
     }
   };
